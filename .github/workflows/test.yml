@@ -1,8 +1,8 @@
-name: Tests
+name: test
 
-'on':
-  release:
-    types: [published]
+on:
+  push:
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -23,10 +23,10 @@ jobs:
 
     steps:
       - name: Checkout released code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
 

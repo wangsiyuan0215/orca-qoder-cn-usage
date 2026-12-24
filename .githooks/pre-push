@@ -1,0 +1,42 @@
+#!/bin/sh
+# Block pushes unless the local macOS checks pass with 100% coverage.
+set -eu
+
+cd "$(git rev-parse --show-toplevel)"
+
+# The test suites create throwaway git repos; strip TRAE session git config/hook
+# env vars so those temp repos do not inherit managed hooks or commit attribution.
+sanitize() {
+  env \
+    -u TRAE_GIT_ATTRIBUTION_HELPER \
+    -u TRAE_GIT_ATTRIBUTION_CONFIG_SLOT \
+    -u TRAE_GIT_ATTRIBUTION_MANAGED_HOOK \
+    -u TRAE_GIT_ATTRIBUTION_ORIGINAL_CONFIG_PARAMETERS \
+    -u TRAE_GIT_ATTRIBUTION_ORIGINAL_CONFIG_PARAMETERS_PRESENT \
+    -u TRAE_GIT_ATTRIBUTION_SNAPSHOT_PROFILE \
+    -u GIT_CONFIG_PARAMETERS \
+    -u GIT_CONFIG_COUNT \
+    -u GIT_CONFIG_KEY_0 \
+    -u GIT_CONFIG_VALUE_0 \
+    "$@"
+}
+
+O="${ORCA_BIN:-/Applications/Orca.app/Contents/Resources/bin/orca}"
+if [ ! -x "$O" ]; then
+  O="$(command -v orca || true)"
+fi
+if [ -z "${O:-}" ] || [ ! -x "$O" ]; then
+  echo "pre-push: Orca CLI not found; set ORCA_BIN or install Orca." >&2
+  exit 1
+fi
+
+if [ -n "$(git status --porcelain)" ]; then
+  echo "pre-push: working tree is not clean; commit or stash changes first." >&2
+  exit 1
+fi
+
+echo "pre-push: running local macOS validate, tests and 100% coverage gate..."
+sanitize "$O" plugin validate .
+sanitize "$O" plugin test .
+sanitize node scripts/coverage.mjs
+echo "pre-push: local checks passed (100% coverage)."

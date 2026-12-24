@@ -1,0 +1,106 @@
+name: publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release (must match orca-plugin.json and the CHANGELOG heading)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Verify release commit, version, CHANGELOG and CI tests
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = "refs/heads/main" || { echo "Publish must run from main (got $GITHUB_REF)" >&2; exit 1; }
+          MANIFEST_VERSION="$(node -p "require('./orca-plugin.json').version")"
+          test "$MANIFEST_VERSION" = "$VERSION" || { echo "orca-plugin.json version $MANIFEST_VERSION does not match input $VERSION" >&2; exit 1; }
+          TAG="v$VERSION"
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "Tag $TAG already exists" >&2
+            exit 1
+          fi
+
+          node - <<'NODE'
+          const fs = require("fs");
+          const version = process.env.VERSION;
+          const changelog = fs.readFileSync("CHANGELOG.md", "utf8");
+          const heading = new RegExp(`^## ${version.replace(/\./g, "\\.")} — .+$`, "m");
+          const match = heading.exec(changelog);
+          if (!match) {
+            console.error(`CHANGELOG.md has no "## ${version} — <date>" section`);
+            process.exit(1);
+          }
+          const rest = changelog.slice(match.index + match[0].length);
+          const next = rest.search(/^## /m);
+          const notes = (match[0] + (next === -1 ? rest : rest.slice(0, next))).trim() + "\n";
+          if (!/^### (Features|Bug Fixes|Improvements)$/m.test(notes)) {
+            console.error("CHANGELOG section has no user-facing group");
+            process.exit(1);
+          }
+          fs.writeFileSync(`${process.env.RUNNER_TEMP}/release-notes.md`, notes);
+          NODE
+
+          SHA="$(git rev-parse HEAD)"
+          echo "Checking test.yml runs for $SHA"
+          RUNS="$(gh run list --workflow test.yml --commit "$SHA" --limit 20 --json headSha,status,conclusion)"
+          echo "$RUNS"
+          export SHA RUNS
+          node - <<'NODE'
+          const runs = JSON.parse(process.env.RUNS);
+          const ok = runs.some(r => r.headSha === process.env.SHA && r.status === "completed" && r.conclusion === "success");
+          if (!ok) {
+            console.error(`No successful test.yml run for ${process.env.SHA}; wait for CI to pass and re-run publish.`);
+            process.exit(1);
+          }
+          NODE
+
+          gh api "repos/$GITHUB_REPOSITORY/topics" --jq '.names | contains(["orca-plugin"])' | grep -qx true || {
+            echo "Repository topic orca-plugin is missing; the community catalog cannot list it" >&2
+            exit 1
+          }
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "SHA=$SHA" >> "$GITHUB_ENV"
+
+      - name: Tag and publish GitHub Release
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "$TAG" "$SHA"
+          git push origin "refs/tags/$TAG"
+          gh release create "$TAG" --title "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
+
+      - name: Hand off to the Orca community catalog
+        run: |
+          {
+            echo "### Orca release $TAG"
+            echo
+            echo "Tag and GitHub Release created for $SHA."
+            echo "The Orca community catalog lists this plugin from the \`orca-plugin\` topic and tag; no catalog PR is needed."
+          } >> "$GITHUB_STEP_SUMMARY"
