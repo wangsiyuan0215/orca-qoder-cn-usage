@@ -8,6 +8,9 @@ test('status bar keeps a localized Qoder CN label within 64 characters', () => {
   assert.ok(statusUsageText('en-US', '100.00', '0.00').length <= 64)
   assert.ok(statusUsageText('zh-CN', '100.00', '0.00').length <= 64)
   assert.equal(statusLabel('zh-CN', 'Authorize'), 'Qoder CN：需要授权')
+  assert.equal(statusLabel('zh-CN', 'Click to authorize'), 'Qoder CN：点击授权')
+  assert.equal(statusLabel('en-US', 'Click to authorize'), 'Qoder CN: Click to authorize')
+  assert.equal(t('zh-CN', 'Loading...'), '加载中...')
   assert.ok(statusLabel('zh-CN', 'Enterprise required').length <= 64)
 })
 

@@ -52,22 +52,23 @@ function flushMicrotasks(): Promise<void> {
   return new Promise<void>((resolve) => setImmediate(resolve))
 }
 
-test('prompts for enterprise login and status bar click refreshes without starting login', async () => {
+test('prompts for enterprise login and status bar click starts authorize', async () => {
   const cli = createFakeCli({ loggedIn: false })
   const host = mockHost()
   try {
     const worker = await mountWorker(main, { host })
     const status = lastStatus(host)
-    assert.equal(status?.text, 'Qoder CN：需要授权')
+    assert.equal(status?.text, 'Qoder CN：点击授权')
     assert.equal(status?.tone, 'warning')
-    assert.match(status?.tooltip ?? '', /Authorize enterprise login/)
+    assert.match(status?.tooltip ?? '', /点击授权/)
 
     const before = cli.calls().length
     const result = await worker.command('qoderCnUsage.statusBar')
-    assert.equal(result, 'needs-auth')
+    assert.equal(result, 'waiting-auth')
+    const ready = await waitForStatus(host, (s) => s.text === 'Qoder CN：1.13%（剩余 98.87%）')
+    assert.equal(ready?.icon, 'zap')
     const calls = cli.calls().slice(before)
-    assert.ok(calls.some((args) => args[0] === 'status'))
-    assert.ok(calls.every((args) => args[0] !== 'login'))
+    assert.ok(calls.some((args) => args[0] === 'login'))
     assert.deepEqual(worker.refusals, [])
     await worker.deactivate()
   } finally {
@@ -91,6 +92,9 @@ test('shows quota with zap icon and refreshes numbers on every status bar click'
     assert.equal(result, 'ready')
     const updated = await waitForStatus(host, (s) => s.text === 'Qoder CN：5.00%（剩余 95.00%）')
     assert.equal(updated?.icon, 'zap')
+    const texts = host.callsOf('statusBar.update').map((call) => (call as StatusCall).text)
+    assert.ok(texts.includes('Qoder CN：加载中...'))
+    assert.equal(texts.at(-1), 'Qoder CN：5.00%（剩余 95.00%）')
     assert.deepEqual(worker.refusals, [])
     await worker.deactivate()
   } finally {
@@ -103,7 +107,7 @@ test('authorize command runs browser login and refreshes quota afterwards', asyn
   const host = mockHost()
   try {
     const worker = await mountWorker(main, { host })
-    assert.equal(lastStatus(host)?.text, 'Qoder CN：需要授权')
+    assert.equal(lastStatus(host)?.text, 'Qoder CN：点击授权')
     const started = await worker.command('qoderCnUsage.authorize')
     assert.equal(started, 'waiting-auth')
     assert.equal(lastStatus(host)?.text, 'Qoder CN：等待授权…')
@@ -532,7 +536,7 @@ test('notifyAuth catches notification failures and retryable/protocol/plain-erro
     await withSimWorker(sim, { results: { 'notifications.show': () => { throw new Error('denied') } } }, async (worker, host) => {
       sim.loggedIn = false
       await worker.command('qoderCnUsage.refresh')
-      assert.equal(lastStatus(host)?.text, 'Qoder CN：需要授权')
+      assert.equal(lastStatus(host)?.text, 'Qoder CN：点击授权')
       assert.equal(lastStatus(host)?.icon, 'warning')
     })
   }
@@ -542,7 +546,7 @@ test('notifyAuth catches notification failures and retryable/protocol/plain-erro
     sim.usageFailSubtypeError = true
     sim.usageError = 'unauthorized token expired' // toUsageError maps to needsAuth true
     await withSimWorker(sim, {}, async (_w, host) => {
-      assert.equal(lastStatus(host)?.text, 'Qoder CN：需要授权')
+      assert.equal(lastStatus(host)?.text, 'Qoder CN：点击授权')
     })
   }
   // Unsupported protocol -> UsageError retryable=false non-auth -> `if (retryable)` false and error status (no updatedAt)
@@ -875,7 +879,7 @@ test('finishAuthorize covers authorizeCancelled early return on success and on e
         },
         expectAfterTicks: 10
       })
-      assert.equal(out.statusTexts.at(-1), 'Qoder CN：需要授权')
+      assert.equal(out.statusTexts.at(-1), 'Qoder CN：点击授权')
     }
 
     // 4) Non-Error rejection from waitForEnterpriseLogin via log throwing string -> message fallback 'Enterprise login failed.'
@@ -888,7 +892,7 @@ test('finishAuthorize covers authorizeCancelled early return on success and on e
       },
       expectAfterTicks: 8
     }).then((out) => {
-      assert.ok(out.statusTexts.includes('Qoder CN：需要授权'))
+      assert.ok(out.statusTexts.includes('Qoder CN：点击授权'))
     })
   } finally {
     mock.timers.reset()

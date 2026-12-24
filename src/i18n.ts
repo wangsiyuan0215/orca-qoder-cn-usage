@@ -11,6 +11,8 @@ const ZH: Record<string, string> = {
   'Authorize enterprise login': '授权登录',
   'Waiting for browser login…': '等待浏览器授权…',
   Authorize: '需要授权',
+  'Click to authorize': '点击授权',
+  'Loading...': '加载中...',
   'CLI missing': '未安装 CLI',
   'Enterprise required': '需企业版账号',
   'Waiting…': '等待授权…',

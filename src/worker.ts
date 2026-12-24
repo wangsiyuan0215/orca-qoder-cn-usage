@@ -39,6 +39,7 @@ let pollTimer: ReturnType<typeof setTimeout> | null = null
 let refreshPromise: Promise<UsageSnapshot> | null = null
 let authorizePromise: Promise<void> | null = null
 let authorizeCancelled = false
+let manualLoading = false
 let consecutiveFailures = 0
 let notifiedAuth = false
 let state: UsageSnapshot = emptyState('loading')
@@ -155,14 +156,19 @@ async function updateStatusBar(orca: OrcaWorkerApi): Promise<void> {
   let tone: 'neutral' | 'warning' | 'danger' = 'neutral'
   let icon: 'zap' | 'warning' | 'error' = 'zap'
 
-  if (state.status === 'missing-cli') {
+  if (manualLoading) {
+    text = statusLabel(locale, 'Loading...')
+    tooltip = t(locale, 'Refreshing…')
+    tone = 'neutral'
+    icon = 'zap'
+  } else if (state.status === 'missing-cli') {
     text = statusLabel(locale, 'CLI missing')
     tooltip = translate(locale, state.reason)
     tone = 'warning'
     icon = 'warning'
   } else if (state.status === 'needs-auth') {
-    text = statusLabel(locale, 'Authorize')
-    tooltip = [translate(locale, state.reason), t(locale, AUTHORIZE_HINT)].filter(Boolean).join(' ')
+    text = statusLabel(locale, 'Click to authorize')
+    tooltip = [translate(locale, state.reason), t(locale, 'Click to authorize')].filter(Boolean).join(' ')
     tone = 'warning'
     icon = 'warning'
   } else if (state.status === 'not-enterprise') {
@@ -389,8 +395,19 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     return next.status
   })
   orca.commands.register('qoderCnUsage.statusBar', async () => {
-    const next = await refresh(orca, { manual: true })
-    return next.status
+    if (state.status === 'needs-auth') {
+      const next = await authorize(orca)
+      return next.status
+    }
+    manualLoading = true
+    publish(orca)
+    try {
+      const next = await refresh(orca, { manual: true })
+      return next.status
+    } finally {
+      manualLoading = false
+      publish(orca)
+    }
   })
 
   await refresh(orca)
@@ -400,6 +417,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 export async function deactivate(): Promise<void> {
   stopSchedule()
   authorizeCancelled = true
+  manualLoading = false
   stopLogin()
   stopOngoingUsage()
   refreshPromise = null
