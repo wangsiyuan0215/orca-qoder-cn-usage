@@ -292,66 +292,69 @@ test('throws missing CLI error before spawning when qoderclicn is absent', async
 })
 
 test('handles payload write failure, chmod failure, spawn throw and rm cleanup failure', async () => {
-  const origWrite = fs.writeFileSync
-  const restoreWrite = patchBuiltin(fs, 'writeFileSync', ((p: unknown, ...rest: unknown[]) => {
-    if (String(p).endsWith('payload.json')) throw new Error('disk full')
-    return (origWrite as (...args: unknown[]) => unknown)(p, ...rest)
-  }) as typeof fs.writeFileSync)
-  try {
-    await assert.rejects(() => fetchUsage(), /disk full/)
-  } finally {
-    restoreWrite()
-  }
-
-  const origChmod = fs.chmodSync
-  const restoreChmod = patchBuiltin(fs, 'chmodSync', ((p: unknown, ...rest: unknown[]) => {
-    if (String(p).endsWith('payload.json')) throw new Error('chmod denied')
-    return (origChmod as (...args: unknown[]) => unknown)(p, ...rest)
-  }) as typeof fs.chmodSync)
-  try {
-    const { result, error } = await runFetch((msg, child) => defaultHandler(msg, child))
-    assert.equal(error, undefined)
-    assert.equal(result?.quotaUsed, 10)
-  } finally {
-    restoreChmod()
-  }
-
   const binDir = mkdtempSync(join(tmpdir(), 'qoder-api-spawnthrow-'))
   const binPath = join(binDir, 'qoderclicn')
   writeFileSync(binPath, '')
   const prevBin = process.env.QODERCLI_PATH
   process.env.QODERCLI_PATH = binPath
-  const restoreSpawnThrow = patchBuiltin(
-    (await import('node:child_process')).default,
-    'spawn',
-    (() => {
-      throw new Error('spawn sync failure')
-    }) as never
-  )
   try {
-    await assert.rejects(() => fetchUsage(), (e: unknown) => {
-      assert.ok(e instanceof UsageError)
-      assert.equal(e.message, 'Could not start Qoder CN CLI.')
-      return true
-    })
+    const origWrite = fs.writeFileSync
+    const restoreWrite = patchBuiltin(fs, 'writeFileSync', ((p: unknown, ...rest: unknown[]) => {
+      if (String(p).endsWith('payload.json')) throw new Error('disk full')
+      return (origWrite as (...args: unknown[]) => unknown)(p, ...rest)
+    }) as typeof fs.writeFileSync)
+    try {
+      await assert.rejects(() => fetchUsage(), /disk full/)
+    } finally {
+      restoreWrite()
+    }
+
+    const origChmod = fs.chmodSync
+    const restoreChmod = patchBuiltin(fs, 'chmodSync', ((p: unknown, ...rest: unknown[]) => {
+      if (String(p).endsWith('payload.json')) throw new Error('chmod denied')
+      return (origChmod as (...args: unknown[]) => unknown)(p, ...rest)
+    }) as typeof fs.chmodSync)
+    try {
+      const { result, error } = await runFetch((msg, child) => defaultHandler(msg, child))
+      assert.equal(error, undefined)
+      assert.equal(result?.quotaUsed, 10)
+    } finally {
+      restoreChmod()
+    }
+
+    const restoreSpawnThrow = patchBuiltin(
+      (await import('node:child_process')).default,
+      'spawn',
+      (() => {
+        throw new Error('spawn sync failure')
+      }) as never
+    )
+    try {
+      await assert.rejects(() => fetchUsage(), (e: unknown) => {
+        assert.ok(e instanceof UsageError)
+        assert.equal(e.message, 'Could not start Qoder CN CLI.')
+        return true
+      })
+    } finally {
+      restoreSpawnThrow()
+    }
+
+    const origRm = fs.rmSync
+    const restoreRm = patchBuiltin(fs, 'rmSync', ((p: unknown, ...rest: unknown[]) => {
+      if (String(p).includes('qoder-cn-usage-')) throw new Error('busy dir')
+      return (origRm as (...args: unknown[]) => unknown)(p, ...rest)
+    }) as typeof fs.rmSync)
+    try {
+      const { result, error } = await runFetch((msg, child) => defaultHandler(msg, child))
+      assert.equal(error, undefined)
+      assert.equal(result?.quotaUsed, 10)
+    } finally {
+      restoreRm()
+    }
   } finally {
-    restoreSpawnThrow()
     if (prevBin == null) delete process.env.QODERCLI_PATH
     else process.env.QODERCLI_PATH = prevBin
     rmSync(binDir, { recursive: true, force: true })
-  }
-
-  const origRm = fs.rmSync
-  const restoreRm = patchBuiltin(fs, 'rmSync', ((p: unknown, ...rest: unknown[]) => {
-    if (String(p).includes('qoder-cn-usage-')) throw new Error('busy dir')
-    return (origRm as (...args: unknown[]) => unknown)(p, ...rest)
-  }) as typeof fs.rmSync)
-  try {
-    const { result, error } = await runFetch((msg, child) => defaultHandler(msg, child))
-    assert.equal(error, undefined)
-    assert.equal(result?.quotaUsed, 10)
-  } finally {
-    restoreRm()
   }
 })
 
