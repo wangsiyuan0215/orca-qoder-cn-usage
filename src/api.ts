@@ -1,5 +1,5 @@
 import type { ChildProcess } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { findQodercli, spawnCli } from './auth'
@@ -84,7 +84,6 @@ export async function fetchUsage(): Promise<FetchedUsage> {
     throw error
   }
 
-  mkdirSync(dir, { recursive: true })
   let child: ChildProcess
   try {
     child = spawnCli(bin, ['--sdk'], {
@@ -152,7 +151,7 @@ export async function fetchUsage(): Promise<FetchedUsage> {
     })
   }
 
-  child.stdout?.on('data', (chunk: Buffer) => {
+  child.stdout?.on('data', (chunk: { toString(encoding?: string): string }) => {
     buffer += chunk.toString('utf8')
     let index = buffer.indexOf('\n')
     while (index >= 0) {
@@ -185,7 +184,7 @@ export async function fetchUsage(): Promise<FetchedUsage> {
       }
     }
   })
-  child.stderr?.on('data', (chunk: Buffer) => {
+  child.stderr?.on('data', (chunk: { toString(encoding?: string): string }) => {
     stderrTail = (stderrTail + chunk.toString('utf8')).slice(-4096)
   })
   child.on('error', () => {
@@ -257,7 +256,7 @@ export async function fetchUsage(): Promise<FetchedUsage> {
           }
         }
       }, 1500)
-      timer.unref?.()
+      ;(timer as unknown as { unref?: () => void }).unref?.()
     }
     try {
       rmSync(dir, { recursive: true, force: true })

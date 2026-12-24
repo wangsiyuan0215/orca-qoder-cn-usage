@@ -26,6 +26,7 @@ const ZH: Record<string, string> = {
   Remaining: '剩余',
   'Credit packs': '资源包',
   Usage: '用量',
+  Used: '已用',
   'Valid until': '有效期至',
   'Last successful update': '最后成功更新',
   'Not updated yet': '尚未更新',
@@ -61,8 +62,8 @@ const ZH: Record<string, string> = {
   'Qoder CN CLI exited before returning usage.': 'Qoder CN CLI 在返回用量前退出了。',
   'Unsupported Qoder CLI protocol.': '当前 Qoder CLI 协议版本不受支持。',
   'Qoder CN Usage needs enterprise login': 'Qoder CN 用量需要登录企业账号',
-  'Click the status bar, or open the Qoder CN Usage panel to authorize':
-    '点击状态栏，或打开 Qoder CN 用量面板完成授权'
+  'Open Command Palette and run "Qoder CN Usage: Authorize enterprise login".':
+    '打开命令面板（Cmd/Ctrl+Shift+P），运行 “Qoder CN Usage: Authorize enterprise login” 完成授权登录。'
 }
 
 export function isZh(locale: string): boolean {

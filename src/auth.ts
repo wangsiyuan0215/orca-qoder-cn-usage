@@ -112,14 +112,14 @@ function runCli(bin: string, args: string[], timeoutMs: number): Promise<CliResu
       }
       finish(null)
     }, timeoutMs)
-    child.stdout?.on('data', (chunk: Buffer) => {
+    child.stdout?.on('data', (chunk: { toString(encoding?: string): string }) => {
       stdout = (stdout + chunk.toString('utf8')).slice(-64 * 1024)
     })
-    child.stderr?.on('data', (chunk: Buffer) => {
+    child.stderr?.on('data', (chunk: { toString(encoding?: string): string }) => {
       stderr = (stderr + chunk.toString('utf8')).slice(-16 * 1024)
     })
     child.once('error', () => finish(-1))
-    child.once('close', (code) => finish(code))
+    child.once('close', (code: number | null) => finish(code))
   })
 }
 
@@ -136,10 +136,8 @@ function parseJsonObject(text: string): Record<string, unknown> | null {
     const end = trimmed.lastIndexOf('}')
     if (start < 0 || end <= start) return null
     try {
-      const value: unknown = JSON.parse(trimmed.slice(start, end + 1))
-      return value && typeof value === 'object' && !Array.isArray(value)
-        ? (value as Record<string, unknown>)
-        : null
+      // Slice starts with `{` and ends with `}`, so a successful JSON.parse is an object.
+      return JSON.parse(trimmed.slice(start, end + 1)) as Record<string, unknown>
     } catch {
       return null
     }
@@ -221,7 +219,7 @@ export async function startEnterpriseLogin(log: (message: string) => void): Prom
   const child = spawnCli(bin, ['login'], { stdio: ['pipe', 'pipe', 'pipe'] })
   loginChild = child
 
-  const onChunk = (chunk: Buffer) => {
+  const onChunk = (chunk: { toString(encoding?: string): string }) => {
     loginOutput = (loginOutput + chunk.toString('utf8')).slice(-32 * 1024)
     const url = extractLoginUrl(loginOutput)
     if (url) loginUrlValue = url
@@ -233,11 +231,11 @@ export async function startEnterpriseLogin(log: (message: string) => void): Prom
   }
   child.stdout?.on('data', onChunk)
   child.stderr?.on('data', onChunk)
-  child.once('error', (error) => {
+  child.once('error', (error: Error & { code?: string }) => {
     log(`enterprise login spawn error: ${error.code || 'unknown'}`)
     if (loginChild === child) loginChild = null
   })
-  child.once('close', (code) => {
+  child.once('close', (code: number | null) => {
     log(`enterprise login exited code=${code ?? 'null'}`)
     if (loginChild === child) loginChild = null
   })

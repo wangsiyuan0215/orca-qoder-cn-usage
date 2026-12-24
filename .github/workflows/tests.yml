@@ -1,0 +1,105 @@
+name: Tests
+
+'on':
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ORCA_VERSION: 1.4.321
+
+jobs:
+  test:
+    name: Tests (${{ matrix.os }})
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout released code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Fetch Orca plugin runtime (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/orca-extract"
+          curl -fSL --retry 3 -o "$RUNNER_TEMP/orca.deb" \
+            "https://github.com/stablyai/orca/releases/download/v${ORCA_VERSION}/orca-ide_${ORCA_VERSION}_amd64.deb"
+          dpkg-deb -x "$RUNNER_TEMP/orca.deb" "$RUNNER_TEMP/orca-extract"
+          CLI_JS=$(find "$RUNNER_TEMP/orca-extract" -path '*/app.asar.unpacked/out/cli/index.js' -print -quit)
+          if [ -z "$CLI_JS" ]; then
+            echo "Could not find app.asar.unpacked/out/cli/index.js in Orca package" >&2
+            exit 1
+          fi
+          RES_DIR=$(dirname "$(dirname "$(dirname "$(dirname "$CLI_JS")")")")
+          RUNTIME_DIR="$RES_DIR/app.asar.unpacked/resources/plugins/declarative"
+          test -f "$RUNTIME_DIR/orca-test-register.mjs"
+          {
+            echo "ORCA_CLI_JS=$CLI_JS"
+            echo "ORCA_RUNTIME_DIR=$RUNTIME_DIR"
+          } >> "$GITHUB_ENV"
+
+      - name: Fetch Orca plugin runtime (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sevenZipCmd = Get-Command 7z -ErrorAction SilentlyContinue
+          $sevenZip = if ($sevenZipCmd) { $sevenZipCmd.Source } else { 'C:\Program Files\7-Zip\7z.exe' }
+
+          $installer = Join-Path $env:RUNNER_TEMP 'orca-setup.exe'
+          $nsisDir = Join-Path $env:RUNNER_TEMP 'orca-nsis'
+          $appDir = Join-Path $env:RUNNER_TEMP 'orca-app'
+          New-Item -ItemType Directory -Force -Path $appDir | Out-Null
+
+          Invoke-WebRequest -Uri "https://github.com/stablyai/orca/releases/download/v$env:ORCA_VERSION/orca-windows-setup.exe" -OutFile $installer
+          & $sevenZip x $installer "-o$nsisDir" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Failed to extract NSIS installer (exit $LASTEXITCODE)" }
+
+          $archives = Get-ChildItem -Path $nsisDir -Recurse -Filter *.7z
+          foreach ($archive in $archives) {
+            & $sevenZip x $archive.FullName "-o$appDir" -y | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Failed to extract $($archive.Name) (exit $LASTEXITCODE)" }
+          }
+
+          $cli = Get-ChildItem -Path $nsisDir, $appDir -Recurse -Filter index.js -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -like '*app.asar.unpacked*out*cli*index.js' } |
+            Select-Object -First 1
+          if (-not $cli) { throw 'Could not find app.asar.unpacked/out/cli/index.js in Orca installer' }
+
+          $resDir = $cli.Directory
+          while ($null -ne $resDir -and $resDir.Name -ne 'resources') { $resDir = $resDir.Parent }
+          if ($null -eq $resDir) { throw "Could not find resources directory above $($cli.FullName)" }
+
+          $runtimeDir = Join-Path $resDir.FullName 'app.asar.unpacked\resources\plugins\declarative'
+          if (-not (Test-Path (Join-Path $runtimeDir 'orca-test-register.mjs'))) {
+            throw "Orca test runtime not found at $runtimeDir"
+          }
+
+          "ORCA_CLI_JS=$($cli.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "ORCA_RUNTIME_DIR=$runtimeDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Validate plugin
+        shell: bash
+        run: node "$ORCA_CLI_JS" plugin validate .
+
+      - name: Run plugin tests via Orca test runner
+        shell: bash
+        run: node "$ORCA_CLI_JS" plugin test .
+
+      - name: Check unit test coverage (100% lines, branches, functions)
+        shell: bash
+        run: node scripts/coverage.mjs --runtime-dir "$ORCA_RUNTIME_DIR"

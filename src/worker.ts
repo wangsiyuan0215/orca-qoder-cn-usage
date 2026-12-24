@@ -3,7 +3,6 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { fetchUsage, stopOngoingUsage, UsageError } from './api'
 import {
   findQodercli,
-  loginUrl,
   readAuth,
   startEnterpriseLogin,
   stopLogin,
@@ -16,10 +15,10 @@ import type { CreditBucket, UsageSnapshot, UsageStatus } from './protocol'
 import { formatCredits, usedPercent } from './usage'
 
 const SNAPSHOT = 'snapshot'
-const LOCALE = 'locale'
 const REFRESH_MS = 3 * 60 * 1000
 const JITTER_MS = 60 * 1000
 const MAX_BACKOFF_MS = 30 * 60 * 1000
+const AUTHORIZE_HINT = 'Open Command Palette and run "Qoder CN Usage: Authorize enterprise login".'
 
 type StoredSnapshot = {
   enterpriseName: string | null
@@ -59,7 +58,6 @@ function emptyState(status: UsageStatus, reason: string | null = null): UsageSna
     expiresAt: null,
     isQuotaExceeded: false,
     buckets: [],
-    loginUrl: null,
     updatedAt: null,
     refreshing: false,
     error: null
@@ -142,36 +140,34 @@ function applyStored(stored: StoredSnapshot, status: UsageStatus = 'ready'): voi
   }
 }
 
-async function currentLocale(orca: OrcaWorkerApi): Promise<string> {
-  const stored = await orca.storage.get(LOCALE)
-  return detectLocale(typeof stored === 'string' ? stored : null)
+function currentLocale(): string {
+  return detectLocale()
 }
 
 function publish(orca: OrcaWorkerApi): void {
-  orca.panels.post('usage.changed', state)
   void updateStatusBar(orca)
 }
 
 async function updateStatusBar(orca: OrcaWorkerApi): Promise<void> {
-  const locale = await currentLocale(orca)
+  const locale = currentLocale()
   let text = t(locale, 'Qoder CN')
   let tooltip = t(locale, 'Qoder CN enterprise usage')
   let tone: 'neutral' | 'warning' | 'danger' = 'neutral'
-  let icon: 'gauge' | 'warning' | 'error' = 'gauge'
+  let icon: 'zap' | 'warning' | 'error' = 'zap'
 
   if (state.status === 'missing-cli') {
     text = statusLabel(locale, 'CLI missing')
-    tooltip = translate(locale, state.reason) || text
+    tooltip = translate(locale, state.reason)
     tone = 'warning'
     icon = 'warning'
   } else if (state.status === 'needs-auth') {
     text = statusLabel(locale, 'Authorize')
-    tooltip = translate(locale, state.reason) || text
+    tooltip = [translate(locale, state.reason), t(locale, AUTHORIZE_HINT)].filter(Boolean).join(' ')
     tone = 'warning'
     icon = 'warning'
   } else if (state.status === 'not-enterprise') {
     text = statusLabel(locale, 'Enterprise required')
-    tooltip = translate(locale, state.reason) || text
+    tooltip = translate(locale, state.reason)
     tone = 'warning'
     icon = 'warning'
   } else if (state.status === 'waiting-auth') {
@@ -191,7 +187,8 @@ async function updateStatusBar(orca: OrcaWorkerApi): Promise<void> {
     else if (used >= 70) tone = 'warning'
     tooltip = [
       state.enterpriseName,
-      `${formatCredits(state.quotaUsed)} / ${formatCredits(state.quotaLimit)} ${state.unit}`
+      `${formatCredits(state.quotaUsed)} / ${formatCredits(state.quotaLimit)} ${state.unit}`,
+      state.remaining != null ? `${t(locale, 'Remaining')}: ${formatCredits(state.remaining)}` : null
     ]
       .filter(Boolean)
       .join(' · ')
@@ -210,14 +207,14 @@ async function updateStatusBar(orca: OrcaWorkerApi): Promise<void> {
 async function notifyAuth(orca: OrcaWorkerApi): Promise<void> {
   if (notifiedAuth) return
   notifiedAuth = true
-  const locale = await currentLocale(orca)
+  const locale = currentLocale()
   try {
     await orca.host.call('notifications.show', {
       title: t(locale, 'Qoder CN Usage needs enterprise login'),
-      body: t(locale, 'Click the status bar, or open the Qoder CN Usage panel to authorize')
+      body: t(locale, AUTHORIZE_HINT)
     })
   } catch {
-    // Notifications can be denied; the status bar and panel still show the action.
+    // Notifications can be denied; the status bar still shows the action.
   }
 }
 
@@ -250,6 +247,10 @@ async function runRefresh(orca: OrcaWorkerApi): Promise<UsageSnapshot> {
   const auth = await readAuth()
   const blocked = blockedFromAuth(auth)
   if (blocked) {
+    if (state.status === 'waiting-auth' && blocked.status === 'needs-auth') {
+      publish(orca)
+      return state
+    }
     const stored = snapshotFromStore(await orca.storage.get(SNAPSHOT))
     state = emptyState(blocked.status, blocked.reason)
     if (blocked.status === 'error' && stored) {
@@ -284,7 +285,6 @@ async function runRefresh(orca: OrcaWorkerApi): Promise<UsageSnapshot> {
     state.refreshing = false
     state.error = null
     state.reason = null
-    state.loginUrl = null
     consecutiveFailures = 0
     notifiedAuth = false
     orca.log(`qoder usage refreshed used=${stored.quotaUsed}/${stored.quotaLimit ?? 'none'} buckets=${stored.buckets.length}`)
@@ -327,13 +327,6 @@ function stopSchedule(): void {
 }
 
 async function finishAuthorize(orca: OrcaWorkerApi): Promise<void> {
-  const watch = setInterval(() => {
-    if (state.status !== 'waiting-auth') return
-    const url = loginUrl()
-    if (url === state.loginUrl) return
-    state = { ...state, loginUrl: url }
-    publish(orca)
-  }, 500)
   try {
     await waitForEnterpriseLogin((message) => orca.log(message))
     if (authorizeCancelled) return
@@ -345,12 +338,9 @@ async function finishAuthorize(orca: OrcaWorkerApi): Promise<void> {
       ...state,
       status: 'needs-auth',
       reason: message,
-      error: message,
-      loginUrl: null
+      error: message
     }
     publish(orca)
-  } finally {
-    clearInterval(watch)
   }
 }
 
@@ -368,49 +358,27 @@ async function authorize(orca: OrcaWorkerApi): Promise<UsageSnapshot> {
     status: 'waiting-auth',
     reason: 'Finish browser login in Qoder CN CLI.',
     refreshing: false,
-    loginUrl: null,
     error: null
   }
   publish(orca)
   try {
     await startEnterpriseLogin((message) => orca.log(message))
-    state = { ...state, loginUrl: loginUrl() }
-    publish(orca)
     authorizePromise = finishAuthorize(orca).finally(() => {
       authorizePromise = null
     })
   } catch (error) {
     authorizePromise = null
     const message = error instanceof Error ? error.message : 'Enterprise login failed.'
-    state = { ...state, status: 'needs-auth', reason: message, error: message, loginUrl: null }
+    state = { ...state, status: 'needs-auth', reason: message, error: message }
     publish(orca)
   }
-  return state
-}
-
-function cancelAuthorize(orca: OrcaWorkerApi): UsageSnapshot {
-  if (state.status !== 'waiting-auth') return state
-  authorizeCancelled = true
-  stopLogin()
-  state = {
-    ...state,
-    status: 'needs-auth',
-    reason: 'Qoder CN CLI is not signed in.',
-    loginUrl: null,
-    refreshing: false
-  }
-  publish(orca)
   return state
 }
 
 export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   const stored = snapshotFromStore(await orca.storage.get(SNAPSHOT))
   if (stored) applyStored(stored, 'ready')
-
-  orca.panels.handle('usage.get', async () => state)
-  orca.panels.handle('usage.refresh', async () => refresh(orca, { manual: true }))
-  orca.panels.handle('usage.authorize', async () => authorize(orca))
-  orca.panels.handle('usage.cancelAuthorize', async () => cancelAuthorize(orca))
+  state = { ...state, status: stored ? 'ready' : 'loading', refreshing: false }
 
   orca.commands.register('qoderCnUsage.refresh', async () => {
     const next = await refresh(orca, { manual: true })
@@ -421,14 +389,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     return next.status
   })
   orca.commands.register('qoderCnUsage.statusBar', async () => {
-    if (state.status === 'needs-auth' || state.status === 'not-enterprise') return (await authorize(orca)).status
-    if (state.status === 'waiting-auth' || state.status === 'missing-cli') return state.status
     const next = await refresh(orca, { manual: true })
     return next.status
-  })
-
-  orca.storage.onDidChange((change) => {
-    if (change.key === LOCALE) void updateStatusBar(orca)
   })
 
   await refresh(orca)

@@ -32,20 +32,7 @@ export type UsageSnapshot = {
   expiresAt: number | null
   isQuotaExceeded: boolean
   buckets: CreditBucket[]
-  loginUrl: string | null
   updatedAt: number | null
   refreshing: boolean
   error: string | null
-}
-
-declare module 'orca' {
-  interface PluginRequests {
-    'usage.get': { output: UsageSnapshot }
-    'usage.refresh': { output: UsageSnapshot }
-    'usage.authorize': { output: UsageSnapshot }
-    'usage.cancelAuthorize': { output: UsageSnapshot }
-  }
-  interface PluginPanelEvents {
-    'usage.changed': UsageSnapshot
-  }
 }
