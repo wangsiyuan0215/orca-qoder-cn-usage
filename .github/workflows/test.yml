@@ -8,29 +8,31 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   ORCA_VERSION: 1.4.321
 
 jobs:
   test:
     name: Tests (${{ matrix.os }})
-    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
+        # macOS is tested locally by the pre-push hook (AGENTS.md, Publish).
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
 
     steps:
-      - name: Checkout released code
-        uses: actions/checkout@v7
-
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v7
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: 22
 
-      - name: Fetch Orca plugin runtime (Linux)
+      - name: Install Orca (Linux)
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -52,7 +54,7 @@ jobs:
             echo "ORCA_RUNTIME_DIR=$RUNTIME_DIR"
           } >> "$GITHUB_ENV"
 
-      - name: Fetch Orca plugin runtime (Windows)
+      - name: Install Orca (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -92,14 +94,14 @@ jobs:
           "ORCA_CLI_JS=$($cli.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "ORCA_RUNTIME_DIR=$runtimeDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Validate plugin
+      - name: Validate
         shell: bash
         run: node "$ORCA_CLI_JS" plugin validate .
 
-      - name: Run plugin tests via Orca test runner
+      - name: Test with coverage
         shell: bash
         run: node "$ORCA_CLI_JS" plugin test .
 
-      - name: Check unit test coverage (100% lines, branches, functions)
+      - name: Enforce 100% coverage
         shell: bash
         run: node scripts/coverage.mjs --runtime-dir "$ORCA_RUNTIME_DIR"
