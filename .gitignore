@@ -1,0 +1,7 @@
+node_modules/
+.orca/
+*.vsix
+.DS_Store
+auth.json
+.env
+.env.*
