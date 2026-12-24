@@ -10,7 +10,7 @@ Orca plugin that shows the **current Qoder CN enterprise account's Credits quota
 - **Plugin id:** `qoder-cn-usage`. The folder is `orca-qoder-cn-usage` because plugin ids cannot start with `orca-`. Loaded locally as `local.qoder-cn-usage`.
 - **Current version:** see `orca-plugin.json` (do not hardcode here)
 - **Runtime:** Orca plugin manifest v2, `pluginApi: 1`, `execution: "trusted-worker"`. Worker is TypeScript (`src/worker.ts`, Orca transpiles, no build step). There is **no panel** (`contributes.panels` is absent, `src/panel.tsx` removed); do not add a panel back unless the user asks.
-- **Current tree:** usage worker, `qoderclicn login` authorize flow (command palette command), status bar item, and English / Simplified Chinese strings are implemented. README, CHANGELOG and catalog listing are not written yet.
+- **Current tree:** usage worker, `qoderclicn login` authorize flow (command palette command or status bar click while `needs-auth`), status bar item, English / Simplified Chinese strings, README, CHANGELOG, listing cover/screenshots in `media/` and README images in `docs/images/` are implemented. Catalog listing is not created yet.
 - **Sibling products:** Trae Usage Orca plugin lives in `/Users/siyuan.wang/Works/orca-trae-usage`. Each plugin owns one product: never merge Trae into this plugin or vice versa.
 
 ## Business problem
@@ -273,8 +273,8 @@ $O plugin logs local.qoder-cn-usage
 
 ## Publish
 
-- Public GitHub repository **exists**: `https://github.com/wangsiyuan0215/orca-qoder-cn-usage` (created 2026-12-24, public; initial commit pushed on `main`). `repository` is still absent from `orca-plugin.json`. **Do not commit or push further changes unless the user explicitly asks.**
-- `README.md`, `CHANGELOG.md`, `cover`, marketplace screenshots, and catalog listing: **not created yet**. Create them only when the user asks to publish; follow sibling Trae Usage's listing conventions (never commit screenshots showing tokens, credentials or `auth.json`).
+- Public GitHub repository: `https://github.com/wangsiyuan0215/orca-qoder-cn-usage` (created 2026-12-24, public; `main`). `repository` is set in `orca-plugin.json`.
+- `README.md`, `CHANGELOG.md`, `media/cover.png`, `media/screenshot-*.png`, `docs/images/*` are created; catalog listing is **not created yet**. Never commit screenshots showing real tokens, credentials, enterprise names or real account data (`Acme Enterprise` / fake figures only).
 - Release constraints (apply before every publish):
   1. **CHANGELOG / GitHub Release notes = plugin user-facing only.** Newest first: `## <version> — <date>`, grouped `### Features` / `### Bug Fixes` / `### Improvements` (omit empty groups).
   2. **Do not** put CI, AGENTS, publish plumbing, or internal refactors with no UX change in `CHANGELOG.md`.
@@ -339,4 +339,4 @@ Every feature must account for platform differences at both the **host** level a
 - Authorizing changes the default `qoderclicn` login on this machine. Switching accounts when already logged in requires the user to run `qoderclicn logout` themselves first.
 - Desktop notifications cannot start login; browser login is started only from the `Qoder CN Usage: Authorize enterprise login` command or by clicking the status bar while in the `needs-auth` state.
 - Custom Qoder logo icon in the status bar is **not possible** in Orca 1.4.316 (built-in icon enum only); user chose `zap` (lightning) on 2026-12-24.
-- **Verification status:** only macOS arm64 (Qoder CLI 1.2.1, Orca dev plugin `local.qoder-cn-usage`) has been verified live (quota fetch, status bar + zap icon, logs, tests, type check). Windows and Linux are coded for but **not** run on real machines. The real interactive `qoderclicn login` flow after user-run logout is being walked through with the user; the authorize flow was also verified with the fake CLI end-to-end.
+- **Verification status:** macOS arm64 (Qoder CLI 1.2.1, Orca dev plugin `local.qoder-cn-usage`) has been verified live (quota fetch, status bar + zap icon, loading state, click-to-authorize, real interactive `qoderclicn -p "/logout"` + browser login, logs, tests, type check). Windows and Linux pass GitHub Actions CI (`workflow_dispatch` on the release commit); interactive login on those OSes has not been run on real machines.

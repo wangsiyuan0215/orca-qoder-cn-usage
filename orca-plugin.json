@@ -3,7 +3,7 @@
   "id": "qoder-cn-usage",
   "name": "Qoder CN Usage",
   "version": "1.0.0",
-  "description": "Qoder CN Enterprise credits quota in the Orca status bar. Uses the local Qoder CN CLI login; Qoder CN IDE does not need to stay open.",
+  "description": "Qoder CN Enterprise credits quota in the Orca status bar: used and remaining percent, enterprise quota on hover, click-to-refresh with loading state, and click-to-authorize enterprise CLI login. Qoder CN IDE does not need to stay open.",
   "author": {
     "name": "wangsiyuan0215"
   },
@@ -46,6 +46,37 @@
     },
     {
       "kind": "notifications:show"
+    }
+  ],
+  "repository": "https://github.com/wangsiyuan0215/orca-qoder-cn-usage",
+  "cover": {
+    "path": "media/cover.png",
+    "alt": "Qoder CN Usage Enterprise hero: logo, Enterprise title, status bar usage, hover tooltip, signed-out and loading states."
+  },
+  "screenshots": [
+    {
+      "path": "media/screenshot-status.png",
+      "alt": "The Orca status bar showing Qoder CN used and remaining credits percent, with a hover tooltip listing the enterprise, credits used and remaining.",
+      "caption": "Credits quota in the status bar",
+      "theme": "dark"
+    },
+    {
+      "path": "media/screenshot-light.png",
+      "alt": "The Qoder CN Usage status bar item in Orca light theme, with English and Simplified Chinese support.",
+      "caption": "Feels native in light and dark",
+      "theme": "light"
+    },
+    {
+      "path": "media/screenshot-auth.png",
+      "alt": "The status bar showing Qoder CN: Click to authorize when the Qoder CN CLI login is missing, with a tooltip explaining that clicking starts enterprise login.",
+      "caption": "Click to authorize",
+      "theme": "dark"
+    },
+    {
+      "path": "media/screenshot-loading.png",
+      "alt": "The status bar showing Qoder CN: Loading... while the plugin refreshes usage after a click.",
+      "caption": "Refresh on click",
+      "theme": "dark"
     }
   ]
 }
