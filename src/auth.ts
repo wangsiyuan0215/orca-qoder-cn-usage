@@ -15,7 +15,6 @@ export type AuthState =
 
 let loginChild: ChildProcess | null = null
 let loginOutput = ''
-let loginUrlValue: string | null = null
 let loginBrowserOpened = false
 
 export function spawnCli(bin: string, args: string[], options: SpawnOptions = {}): ChildProcess {
@@ -179,21 +178,18 @@ function extractLoginUrl(text: string): string | null {
 }
 
 function openBrowser(url: string): void {
-  const command = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open'
-  const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url]
+  // rundll32 takes the URL as one argument; `cmd /c start` would split OAuth URLs at `&`.
+  const command = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'rundll32' : 'xdg-open'
+  const args = process.platform === 'win32' ? ['url.dll,FileProtocolHandler', url] : [url]
   try {
     spawn(command, args, { stdio: 'ignore', detached: true, windowsHide: true }).unref()
   } catch {
-    // The panel still offers an explicit link button.
+    // The CLI still prints the sign-in URL.
   }
 }
 
 export function loginRunning(): boolean {
   return Boolean(loginChild)
-}
-
-export function loginUrl(): string | null {
-  return loginUrlValue
 }
 
 export function stopLogin(): void {
@@ -213,7 +209,6 @@ export async function startEnterpriseLogin(log: (message: string) => void): Prom
   if (!bin) throw new Error('Qoder CN CLI (qoderclicn) is not installed.')
   if (loginRunning()) return
   loginOutput = ''
-  loginUrlValue = null
   loginBrowserOpened = false
 
   const child = spawnCli(bin, ['login'], { stdio: ['pipe', 'pipe', 'pipe'] })
@@ -222,7 +217,6 @@ export async function startEnterpriseLogin(log: (message: string) => void): Prom
   const onChunk = (chunk: { toString(encoding?: string): string }) => {
     loginOutput = (loginOutput + chunk.toString('utf8')).slice(-32 * 1024)
     const url = extractLoginUrl(loginOutput)
-    if (url) loginUrlValue = url
     // CLI opens the browser itself; only open it here when the CLI reports failure.
     if (url && !loginBrowserOpened && loginBrowserOpenFailed(loginOutput)) {
       loginBrowserOpened = true

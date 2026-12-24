@@ -73,11 +73,8 @@ export function useSpawn(handler: SpawnHandler): () => void {
 export class FakeChild extends EventEmitter {
   stdout: EventEmitter | null = new EventEmitter()
   stderr: EventEmitter | null = new EventEmitter()
-  stdin: { write: (data: string) => boolean; end: () => void; writable: boolean } | null = {
-    write: () => true,
-    end: () => {},
-    writable: true
-  }
+  stdin: (EventEmitter & { write: (data: string) => boolean; end: () => void; writable: boolean }) | null =
+    Object.assign(new EventEmitter(), { write: () => true, end: () => {}, writable: true })
   exitCode: number | null = null
   signalCode: string | null = null
   killed: string[] = []

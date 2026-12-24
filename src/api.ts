@@ -2,7 +2,7 @@ import type { ChildProcess } from 'node:child_process'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { findQodercli, spawnCli } from './auth'
+import { findQodercli, redact, spawnCli } from './auth'
 import { normalizeEnterpriseUsage } from './usage'
 
 const SDK_VERSION = '1.0.63'
@@ -37,12 +37,7 @@ export function stopOngoingUsage(): void {
 }
 
 function cleanDetail(text: string): string {
-  return text
-    .replace(/https?:\/\/\S+/g, '<url>')
-    .replace(/[A-Za-z0-9._-]{32,}/g, '<redacted>')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 160)
+  return redact(text).replace(/\s+/g, ' ').trim().slice(0, 160)
 }
 
 function toUsageError(code: unknown, message: unknown): UsageError {
@@ -186,6 +181,9 @@ export async function fetchUsage(): Promise<FetchedUsage> {
   })
   child.stderr?.on('data', (chunk: { toString(encoding?: string): string }) => {
     stderrTail = (stderrTail + chunk.toString('utf8')).slice(-4096)
+  })
+  child.stdin?.on('error', () => {
+    failAll(new UsageError('Qoder CN CLI exited before returning usage.', { retryable: true }))
   })
   child.on('error', () => {
     if (!closing) failAll(new UsageError('Could not start Qoder CN CLI.'))

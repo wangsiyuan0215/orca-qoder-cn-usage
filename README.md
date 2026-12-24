@@ -71,7 +71,7 @@ orca plugin dev watch .
 
 The worker is `src/worker.ts`. `src/api.ts` talks to `qoderclicn --sdk`, `src/auth.ts` handles CLI lookup and login, and `src/protocol.ts` defines the snapshot types. There is no build step. `node scripts/coverage.mjs` enforces 100% line, branch and function coverage on `api.ts`, `auth.ts`, `i18n.ts`, `locale.ts`, `usage.ts` and `worker.ts`.
 
-GitHub Actions (`.github/workflows/tests.yml`) runs validate, `orca plugin test` and the 100% coverage gate on Ubuntu and Windows on every release and on manual dispatch. macOS is tested locally before each release.
+GitHub Actions (`.github/workflows/test.yml`) runs validate, `orca plugin test` and the 100% coverage gate on Ubuntu and Windows on every push and on manual dispatch. macOS is tested locally before each release.
 
 ## License
 

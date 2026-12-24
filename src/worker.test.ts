@@ -173,16 +173,18 @@ function defaultSim(): SimState {
   }
 }
 
-function useSimSpawn(sim: SimState): { restore: () => void; logins: FakeChild[]; onLog?: never } {
+function useSimSpawn(sim: SimState): { restore: () => void; logins: FakeChild[]; counts: { status: number } } {
   const binDir = mkdtempSync(join(tmpdir(), 'qoder-sim-bin-'))
   const binPath = join(binDir, 'qoderclicn')
   writeFileSync(binPath, '')
   const prevBin = process.env.QODERCLI_PATH
   process.env.QODERCLI_PATH = binPath
   const logins: FakeChild[] = []
+  const counts = { status: 0 }
 
   const restoreSpawn = useSpawn((_bin: string, args: readonly string[], _options?: SpawnOptions) => {
     if (args[0] === 'status') {
+      counts.status += 1
       const c = new FakeChild()
       queueMicrotask(() => {
         const text =
@@ -240,6 +242,7 @@ function useSimSpawn(sim: SimState): { restore: () => void; logins: FakeChild[];
 
   return {
     logins,
+    counts,
     restore: () => {
       restoreSpawn()
       if (prevBin == null) delete process.env.QODERCLI_PATH
@@ -291,7 +294,7 @@ test('deduplicates concurrent refresh calls via refreshPromise and supports refr
   })
 })
 
-test('missing CLI state updates status bar, deduplicates notifications and authorize reports missing-cli', async () => {
+test('missing CLI state updates status bar without an authorize notification and authorize reports missing-cli', async () => {
   const sim = defaultSim() // start healthy -> notifiedAuth false
   await withSimWorker(sim, {}, async (worker, host) => {
     assert.equal(lastStatus(host)?.text, 'Qoder CN：1.13%（剩余 98.87%）')
@@ -299,21 +302,20 @@ test('missing CLI state updates status bar, deduplicates notifications and autho
     const restoreHome = patchBuiltin(os, 'homedir', () => emptyHome)
     try {
       await withEnvAsync({ QODERCLI_PATH: '/nonexistent/missing-qoderclicn', PATH: '' }, async () => {
-        // CLI disappears -> refresh transitions to missing-cli and notifies once
+        // CLI disappears -> refresh transitions to missing-cli; authorize cannot help, so no notification
+        const notifyCount = host.callsOf('notifications.show').length
         assert.equal(await worker.command('qoderCnUsage.statusBar'), 'missing-cli')
         assert.equal(lastStatus(host)?.text, 'Qoder CN：未安装 CLI')
         assert.equal(lastStatus(host)?.icon, 'warning')
         assert.equal(lastStatus(host)?.tone, 'warning')
 
-        const notifyCount = host.callsOf('notifications.show').length
-        assert.ok(notifyCount >= 1)
+        assert.equal(host.callsOf('notifications.show').length, notifyCount)
 
         const authRes = await worker.command('qoderCnUsage.authorize')
         assert.equal(authRes, 'missing-cli')
 
         const refreshRes = await worker.command('qoderCnUsage.statusBar')
         assert.equal(refreshRes, 'missing-cli')
-        // notifiedAuth already true -> dedup prevents extra notifications
         assert.equal(host.callsOf('notifications.show').length, notifyCount)
       })
     } finally {
@@ -324,7 +326,7 @@ test('missing CLI state updates status bar, deduplicates notifications and autho
 })
 
 test('readAuth unavailable produces error status, uses text fallback tooltip and hydrates stored snapshot on error', async () => {
-  // Without cached snapshot -> emptyState('error') with error=null -> tooltip falls back to text via `|| text`
+  // Without cached snapshot -> error state shows the status-read failure reason in the tooltip
   {
     const sim = defaultSim()
     sim.statusRaw = 'garbage non-json output'
@@ -332,7 +334,7 @@ test('readAuth unavailable produces error status, uses text fallback tooltip and
       assert.equal(lastStatus(host)?.text, 'Qoder CN：用量不可用')
       assert.equal(lastStatus(host)?.tone, 'danger')
       assert.equal(lastStatus(host)?.icon, 'error')
-      assert.equal(lastStatus(host)?.tooltip, 'Qoder CN：用量不可用')
+      assert.equal(lastStatus(host)?.tooltip, '无法读取 Qoder CN CLI 的登录状态。')
       assert.equal(host.callsOf('notifications.show').length, 0)
     })
   }
@@ -359,11 +361,22 @@ test('readAuth unavailable produces error status, uses text fallback tooltip and
       assert.equal(lastStatus(host)?.tone, 'warning') // stale overrides neutral to warning
       assert.equal(lastStatus(host)?.icon, 'zap')
       assert.ok(lastStatus(host)?.tooltip.startsWith('Cached Org · 20 / 100 Credits'))
+      assert.ok(lastStatus(host)?.tooltip.endsWith('刷新失败，当前显示最后一次成功的数据。'))
+    })
+  }
+  // Stale data at >=90% keeps danger instead of being downgraded to warning
+  {
+    const sim = defaultSim()
+    sim.statusRaw = 'still broken output'
+    const stored = { unit: 'Credits', quotaUsed: 95, quotaLimit: 100, remaining: 5, updatedAt: 1700000000000 }
+    await withSimWorker(sim, { storage: { snapshot: stored as unknown as JsonValue } }, async (_worker, host) => {
+      assert.equal(lastStatus(host)?.text, 'Qoder CN：95.00%（剩余 5.00%）')
+      assert.equal(lastStatus(host)?.tone, 'danger')
     })
   }
 })
 
-test('snapshotFromStore validation and parseBuckets edge shapes hydrate or reject correctly', async () => {
+test('snapshotFromStore validation hydrates or rejects stored shapes correctly', async () => {
   const validBase: Record<string, unknown> = {
     enterpriseName: 'E',
     accountName: 'A',
@@ -386,7 +399,6 @@ test('snapshotFromStore validation and parseBuckets edge shapes hydrate or rejec
     [],
     { ...validBase, updatedAt: 'x' },
     { ...validBase, quotaUsed: 'x' },
-    { ...validBase, quotaName: 5 },
     { ...validBase, unit: null }
   ]
   for (const v of invalidValues) {
@@ -399,25 +411,12 @@ test('snapshotFromStore validation and parseBuckets edge shapes hydrate or rejec
     })
   }
 
-  // Valid store with rich parseBuckets cases and null ternary fields, refresh fails retryable -> shows stale hydrated
+  // Valid store with null ternary fields, refresh fails retryable -> shows stale hydrated
   const richStored: Record<string, unknown> = {
     ...validBase,
     enterpriseName: null,
-    accountName: 'A',
-    subscriptionType: undefined,
     remaining: null,
-    isQuotaExceeded: 'yes',
-    buckets: [
-      null,
-      'bad',
-      [],
-      {},
-      { name: 'n' },
-      { name: 'n', unit: 'u', used: 'bad' },
-      { name: 'n', unit: 'u', used: NaN },
-      { id: 'id1', name: 'Pack One', unit: 'Credits', used: 5, total: 10, remaining: 5, expiresAt: 999 },
-      { name: 'Pack Two', unit: 'Credits', used: 7, id: 123, total: null, remaining: undefined, expiresAt: 'x' }
-    ]
+    isQuotaExceeded: 'yes'
   }
   {
     // Drive main.default directly with a stub orca so `storage.get` can return raw JS values (NaN/undefined)
@@ -453,15 +452,6 @@ test('snapshotFromStore validation and parseBuckets edge shapes hydrate or rejec
     }
   }
 
-  // parseBuckets non-array bucket field -> returns [] without throwing
-  {
-    const sim = defaultSim()
-    sim.usageError = 'fail'
-    sim.usageFailSubtypeError = true
-    await withSimWorker(sim, { storage: { snapshot: { ...validBase, buckets: 'not-array' } as unknown as JsonValue } }, async (_w, host) => {
-      assert.ok(lastStatus(host)?.text.includes('10.00%'))
-    })
-  }
 })
 
 test('status bar tones at >=90, isQuotaExceeded override, >=70 warning, quotaLimit null/0 and updatedAt=0 error edge', async () => {
@@ -493,22 +483,24 @@ test('status bar tones at >=90, isQuotaExceeded override, >=70 warning, quotaLim
       assert.equal(lastStatus(host)?.tone, 'warning')
     })
   }
-  // quotaLimit null -> skips quota block (line 182 `state.quotaLimit != null` false), logs 'none' via ?? 'none'
+  // quotaLimit null -> shows used credits without a percent, logs 'none' via ?? 'none'
   {
     const sim = defaultSim()
     sim.usageBody = { orgResourcePackage: { used: 5, cap: null } }
     await withSimWorker(sim, {}, async (worker, host) => {
-      assert.equal(lastStatus(host)?.text, 'Qoder CN')
+      assert.equal(lastStatus(host)?.text, 'Qoder CN：5 Credits')
+      assert.equal(lastStatus(host)?.tooltip, 'Example Org · 5 Credits')
+      assert.equal(lastStatus(host)?.tone, 'neutral')
       assert.equal(lastStatus(host)?.icon, 'zap')
       assert.ok(worker.logs.some((l) => l.includes('used=5/none')))
     })
   }
-  // quotaLimit 0 -> `state.quotaLimit > 0` false
+  // quotaLimit 0 -> `state.quotaLimit > 0` false -> used-only text
   {
     const sim = defaultSim()
     sim.usageBody = { orgResourcePackage: { used: 0, cap: 0 } }
     await withSimWorker(sim, {}, async (_w, host) => {
-      assert.equal(lastStatus(host)?.text, 'Qoder CN')
+      assert.equal(lastStatus(host)?.text, 'Qoder CN：0 Credits')
     })
   }
   // storage updatedAt = 0 (falsy) + retryable failure -> line 300 `else if (state.updatedAt)` false -> status 'error' with updatedAt 0
@@ -895,6 +887,31 @@ test('finishAuthorize covers authorizeCancelled early return on success and on e
       assert.ok(out.statusTexts.includes('Qoder CN：点击授权'))
     })
   } finally {
+    mock.timers.reset()
+  }
+})
+
+test('deactivate during an in-flight refresh does not re-arm the poll timer', async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const sim = defaultSim()
+  const spawnCtl = useSimSpawn(sim)
+  const stubOrca = {
+    storage: { get: async () => null, set: async () => {} },
+    commands: { register: () => {} },
+    host: { call: async () => ({ ok: true }) },
+    log: () => {}
+  } as unknown as OrcaWorkerApi
+  try {
+    const activating = main.default(stubOrca)
+    await main.deactivate()
+    await activating
+    const before = spawnCtl.counts.status
+    mock.timers.tick(60 * 60 * 1000)
+    await flushMicrotasks()
+    assert.equal(spawnCtl.counts.status, before)
+  } finally {
+    await main.deactivate()
+    spawnCtl.restore()
     mock.timers.reset()
   }
 })

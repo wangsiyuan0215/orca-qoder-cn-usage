@@ -53,22 +53,21 @@ const cleanEnv = {
   LANG: undefined
 }
 
-test('detectLocale returns usable explicit locale without touching cache or system', () => {
-  assert.equal(detectLocale('  fr_FR  '), 'fr-FR')
-  assert.equal(detectLocale('en_US.UTF-8'), 'en-US.UTF-8')
+test('unusable locale env values (C, POSIX, blank) fall back to Intl locale', () => {
   advance()
-  withEnv({ ...cleanEnv, ORCA_PROFILE_DB: join(root, 'missing.db'), LC_ALL: 'it_IT' }, () => {
+  withEnv({ ...cleanEnv, ORCA_PROFILE_DB: join(root, 'missing.db'), LC_ALL: 'c.UTF-8', LC_MESSAGES: '   ', LANG: 'POSIX' }, () => {
+    const restorePlatform = setPlatform('win32')
+    try {
+      assert.equal(detectLocale(), Intl.DateTimeFormat().resolvedOptions().locale)
+    } finally {
+      restorePlatform()
+    }
+  })
+  advance()
+  withEnv({ ...cleanEnv, ORCA_PROFILE_DB: join(root, 'missing.db'), LC_ALL: '  fr_FR  ' }, () => {
     const restorePlatform = setPlatform('linux')
     try {
-      assert.equal(detectLocale('C'), 'it-IT')
-      advance()
-      assert.equal(detectLocale('   '), 'it-IT')
-      advance()
-      assert.equal(detectLocale('POSIX'), 'it-IT')
-      advance()
-      assert.equal(detectLocale('c.UTF-8'), 'it-IT')
-      advance()
-      assert.equal(detectLocale(''), 'it-IT')
+      assert.equal(detectLocale(), 'fr-FR')
     } finally {
       restorePlatform()
     }
@@ -90,7 +89,7 @@ test('systemLocale handles darwin AppleLocale success, unusable value and failur
         return c.out ?? ''
       }) as unknown as typeof cp.execFileSync)
       try {
-        assert.equal(detectLocale(null), c.expected)
+        assert.equal(detectLocale(), c.expected)
       } finally {
         restoreExec()
         restorePlatform()
@@ -113,7 +112,7 @@ test('systemLocale handles non-darwin LC_ALL, LC_MESSAGES, LANG fallback chain',
   withEnv({ ...cleanEnv, ORCA_PROFILE_DB: join(root, 'no-such-db.db'), LC_ALL: undefined, LC_MESSAGES: undefined, LANG: 'C' }, () => {
     const restorePlatform = setPlatform('linux')
     try {
-      assert.equal(detectLocale(), 'en')
+      assert.equal(detectLocale(), Intl.DateTimeFormat().resolvedOptions().locale)
     } finally {
       restorePlatform()
     }

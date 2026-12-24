@@ -19,7 +19,7 @@ Enterprise users work in Orca and may have Qoder CN IDE closed or never installe
 
 1. Show used / remaining Credits quota percent in the Orca status bar (plus details in the tooltip)
 2. Refresh on a timer and **every time the status bar item is clicked**, without Qoder CN IDE running
-3. When CLI login is missing, show a prompt (status bar + tooltip + one deduplicated notification) telling the user to run the Command Palette authorize command; start browser login only from an explicit user command action
+3. When CLI login is missing (CLI installed but signed out / expired), show a prompt (status bar + tooltip + one deduplicated notification; `missing-cli` gets no notification because authorize cannot fix it) telling the user to run the Command Palette authorize command; start browser login only from an explicit user command action
 
 Only **enterprise** accounts are in scope (`user_type: "enterprise"` or non-empty `org_id`). Personal accounts get a dedicated `not-enterprise` state.
 
@@ -55,13 +55,13 @@ Command Palette: Refresh / Authorize enterprise login ─────► refresh
 | File | Responsibility |
 | --- | --- |
 | `orca-plugin.json` | Manifest: 3 commands, status bar item, `storage:own` + `notifications:show` capabilities (no panels, no settings) |
-| `src/protocol.ts` | `UsageStatus`, `UsageSnapshot`, `CreditBucket` types (no `PluginRequests` / `PluginPanelEvents`) |
-| `src/worker.ts` | Activate: commands (`refresh` / `authorize` / `statusBar`), 3-minute poll with jitter/backoff, status bar + tooltip + auth notification, storage cache |
+| `src/protocol.ts` | `UsageStatus`, `UsageSnapshot` types (no `PluginRequests` / `PluginPanelEvents`) |
+| `src/worker.ts` | Activate: commands (`refresh` / `authorize` / `statusBar`), 3-minute poll with jitter/backoff (`stopped` flag keeps in-flight refreshes from re-arming the timer after `deactivate`), status bar + tooltip + auth notification, storage cache |
 | `src/auth.ts` | `spawnCli` (cross-platform), `findQodercli`, `readAuth` (`status -o json`), `qoderclicn login` start/wait/stop |
 | `src/api.ts` | `qoderclicn --sdk` JSON-line bridge (`fetchUsage`), temp auth payload file lifecycle, `UsageError` (`retryable` / `needsAuth`), `stopOngoingUsage` |
-| `src/usage.ts` | Pure normalization (`normalizeEnterpriseUsage`), bucket selection, `usedPercent`, `formatCredits` |
+| `src/usage.ts` | Pure normalization (`normalizeEnterpriseUsage`: main quota + enterprise name), `usedPercent`, `formatCredits` |
 | `src/i18n.ts` | English source strings and Simplified Chinese for `zh*` (no framework) |
-| `src/locale.ts` | Worker locale: Orca `uiLanguage` from profile SQLite, else OS locale (`detectLocale()` called without stored override) |
+| `src/locale.ts` | Worker locale: Orca `uiLanguage` from profile SQLite, else OS locale (`detectLocale()`, no arguments) |
 | `src/test-cli.ts` | Test helper: builds a fake executable `qoderclicn` simulating `status`, `--sdk`, `login` via `QODERCLI_PATH`; records argv calls (`calls()`) and supports configurable `quotaUsed`/`quotaCap` |
 | `src/*.test.ts` | `orca/testing` tests; `worker.test.ts` drives registered commands via `worker.command(...)` and asserts `statusBar.update` calls |
 | `media/icon.png` | Plugin icon 256×256 (from Qoder CN official SVG favicon) |
@@ -85,6 +85,7 @@ Protocol facts verified against `@qodercn-ai/qodercn-agent-sdk@1.0.63` and `qode
 
 - One JSON object per line on stdin/stdout (`\n` terminated; strip trailing `\r`). Ignore empty lines, non-JSON lines, and non-`control_response` messages (such as `keep_alive`).
 - Always drain `stderr` (keep a short tail in memory for error classification) so the pipe buffer never fills.
+- Always listen for `child.stdin` `error` (EPIPE when the CLI dies mid-session): an unhandled stream error crashes the worker. It fails pending requests as retryable.
 - Request envelope:
 
 ```json
@@ -124,20 +125,18 @@ Protocol facts verified against `@qodercn-ai/qodercn-agent-sdk@1.0.63` and `qode
 
 Optional fields supported by `normalizeEnterpriseUsage` (`src/usage.ts`, keep this defensive parsing):
 
-- `orgResourcePackage`: `{ used, cap, remaining, percentage, available, unit }` — preferred main bucket (`quotaName: 'Org shared credits'`). `cap` or `used` must be finite.
-- `userQuota`: `{ total, used, remaining, percentage, unit }` — fallback main bucket (`quotaName: 'Plan credits'`) when `orgResourcePackage` has no numbers. Also listed in `buckets` when the main bucket is org shared credits and `userQuota` has a positive total/used.
-- `addOnQuota`: same shape plus `detailUrl` — added to `buckets` when positive total/used.
-- `dedicatedResourcePackages[]`: `{ id, name, description, total, used, remaining, percentage, unit, expiresAt, ... }` — added to `buckets` when `total` or `used` is a finite number; label falls back `name` → `description`.
-- Top-level `expiresAt` (epoch ms; `1800374400000` = `2027-01-20 00:00` China time on this account) and `isQuotaExceeded`.
+- `orgResourcePackage`: `{ used, cap, remaining, percentage, available, unit }` — preferred main quota. `cap` or `used` must be finite.
+- `userQuota`: `{ total, used, remaining, percentage, unit }` — fallback main quota when `orgResourcePackage` has no numbers.
+- Top-level `isQuotaExceeded`.
+- Not parsed (nothing displays them since the panel was removed): `addOnQuota`, `dedicatedResourcePackages[]`, top-level `expiresAt` (epoch ms; `1800374400000` = `2027-01-20 00:00` China time on this account). Add them back only together with a UI that shows them.
 - `session` (`{ total_credits, model_usage }`) is the **current CLI session's** consumption, **not** billing-period usage. Do not display it as account usage.
 
-`account_info.account` fields used: `organizationName` → `enterpriseName`, `name` → `accountName`, `subscriptionType` → `subscriptionType`.
+`account_info.account` fields used: `organizationName` → `enterpriseName`.
 
 ### Computation rules
 
 - **Compute percent locally with `usedPercent(used, limit)` = `used / limit * 100`.** Server `percentage` is rounded (`34 / 3000` returns `1`), and `totalUsagePercentage` was observed as `0` alongside `orgResourcePackage.percentage: 1`. Never display `totalUsagePercentage` directly.
 - Unit normalization: empty or `credits` (case-insensitive) becomes `'Credits'`, otherwise the raw unit string.
-- Built-in bucket names (`'Org shared credits'`, `'Plan credits'`, `'Add-on credits'`) are i18n keys in `src/i18n.ts`; server-provided pack names pass through `t()` unchanged.
 - `expiresAt` semantics are not verified to be the exact billing-cycle reset day; do not invent a cycle start date or a `billingResetDay` setting.
 
 ## Auth contract
@@ -176,7 +175,7 @@ Classification:
   - Only a user action starts browser login: the `qoderCnUsage.authorize` command (Command Palette or `Settings → Plugins`) or **clicking the status bar while `state.status === 'needs-auth'`**. Never start login at activation or from a notification.
   - `waitForEnterpriseLogin` polls `readAuth()` roughly every 800ms until `ready` or login child exit (timeout 5.5 minutes). Do not declare success from a stale login.
   - If `/Already logged in as /i` appears, `stopLogin()` and throw `'CLI is already signed in to another account. Run qoderclicn logout in a terminal first.'` **Never run `qoderclicn logout` automatically.** To walk through a fresh login, the user must run `qoderclicn logout` themselves first.
-  - URL handling: extract the OAuth URL from CLI output into in-memory `loginUrlValue` (`src/auth.ts`) only to support opening the browser; never persist it to `storage` or write it to logs, and it is not part of `UsageSnapshot`.
+  - URL handling: extract the OAuth URL from CLI output (`extractLoginUrl` in `src/auth.ts`) only to pass it to `openBrowser`; never persist it to `storage` or write it to logs, and it is not part of `UsageSnapshot`.
   - Opening browser: the CLI opens the browser itself. The plugin calls `openBrowser(url)` only when `loginBrowserOpenFailed` matches (`could not open a browser` / `failed to open ... browser`). There is no panel "Open sign-in page" button anymore, so headless users must open the URL printed by CLI or use a desktop session with a browser.
   - Cancel: no UI cancel button without a panel (`deactivate` still stops login and kills child processes).
   - Authorizing updates the machine's default `qoderclicn` login for all callers.
@@ -192,16 +191,16 @@ Classification:
 
 ## Commands / UX surface
 
-- Status bar item id `usage`: text like `Qoder CN: 1.13% (98.87% Left)` / `Qoder CN：1.13%（剩余 98.87%）` (≤ 64 chars, clipped in code). Tooltip is plain text ≤ 256 chars: enterprise name, `used / limit Credits` and remaining (plus reason + Command Palette authorize hint when `needs-auth`).
+- Status bar item id `usage`: text like `Qoder CN: 1.13% (98.87% Left)` / `Qoder CN：1.13%（剩余 98.87%）` (≤ 64 chars, clipped in code). Tooltip is plain text ≤ 256 chars: enterprise name, `used / limit Credits` and remaining, plus `Showing the last successful data because refresh failed.` when `stale` (reason + click hint when `needs-auth`; the failure reason when `error` with no data). When the quota has no positive limit the text is `Qoder CN: <used> Credits` / `Qoder CN：<used> Credits`.
   - Icon: **`zap` (built-in lightning)** normally and while `waiting-auth`/`stale`; `warning` for `missing-cli`/`needs-auth`/`not-enterprise`; `error` for `error` with no data. **Orca status bar icons only accept the fixed built-in icon enum** — custom SVG/image icons fail `plugin validate` and `statusBar.update` schema validation (verified 2026-12-24).
-  - Tones: `neutral` normally; `warning` at ≥ 70% used or `stale`; `danger` at ≥ 90% used or `isQuotaExceeded`.
+  - Tones: `neutral` normally; `warning` at ≥ 70% used or `stale`; `danger` at ≥ 90% used or `isQuotaExceeded` (danger wins over stale).
   - Non-ready states: `missing-cli` → `Qoder CN: CLI missing` (`warning`); `needs-auth` → `Qoder CN: Click to authorize` / `Qoder CN：点击授权` (`warning`); `not-enterprise` → `Qoder CN: Enterprise required` (`warning`); `waiting-auth` → `Qoder CN: Waiting…`; `error` with no cached data → `Qoder CN: Unavailable` (`danger`).
 - **Clicking the status bar runs `qoderCnUsage.statusBar`**: when `state.status === 'needs-auth'` it calls `authorize(orca)` to start browser login; in every other status it sets `manualLoading = true` and calls `refresh(orca, { manual: true })` (product decision 2026-12-24). While `manualLoading` is true the status bar shows `Qoder CN: Loading...` / `Qoder CN：加载中...` with `neutral` tone and `zap` icon, then publishes the refreshed result in `finally`. If clicked during `waiting-auth` while still logged out, refresh keeps `waiting-auth` instead of flipping to `needs-auth`.
 - Commands: `qoderCnUsage.refresh` (refresh), `qoderCnUsage.authorize` (start browser login), `qoderCnUsage.statusBar` (status bar click → authorize in needs-auth, otherwise refresh).
 - Settings: none. Do not add `billingResetDay` — Qoder `expiresAt` comes from the API.
 - Capabilities: only `storage:own` and `notifications:show`.
 - Worker request handlers / panel events: none (`orca.panels` is not used).
-- Storage keys: `snapshot` only (last successful quota snapshot — never credentials or `loginUrl`; legacy `locale` storage value is ignored). Status bar language comes from `detectLocale()` → Orca `uiLanguage` read-only from profile SQLite via `node:sqlite`, else OS locale (cached 2s). English in code; `zh*` uses Simplified Chinese from `src/i18n.ts`.
+- Storage keys: `snapshot` only (last successful quota snapshot — never credentials or the login URL; legacy `locale` storage value is ignored). Status bar language comes from `detectLocale()` → Orca `uiLanguage` read-only from profile SQLite via `node:sqlite`, else OS locale (`AppleLocale` on macOS, then `LC_ALL` / `LC_MESSAGES` / `LANG`, then `Intl.DateTimeFormat().resolvedOptions().locale`, which is what Windows usually hits; cached 2s). English in code; `zh*` uses Simplified Chinese from `src/i18n.ts`.
 - Refresh: every 3 minutes plus 0–60s jitter; retryable failures back off exponentially up to 30 minutes. Worker stays alive because it contributes a status bar item.
 
 ## Develop & verify
@@ -225,15 +224,15 @@ $O plugin check .
 
 ### GitHub Actions CI
 
-- Workflow: `.github/workflows/tests.yml`, triggers on `release: types: [published]` and `workflow_dispatch` (matrix `ubuntu-latest` and `windows-latest`, Node `22`).
+- Workflow: `.github/workflows/test.yml`, triggers on `push`, `pull_request` and `workflow_dispatch` (matrix `ubuntu-latest` and `windows-latest`, Node `22`).
 - CI downloads pinned official `stablyai/orca` release assets (`ORCA_VERSION` env in YAML), extracts the desktop `resources/` tree (`.deb` via `dpkg-deb -x` on Linux; NSIS `7z` two-stage extract on Windows so `resources/node_modules` deps like `zod` and `@orca/process-host` are present), then runs `node <out/cli/index.js> plugin validate .`, `plugin test .`, and `node scripts/coverage.mjs --runtime-dir <.../declarative>`.
 - CI / tooling changes get **no version bump and no CHANGELOG entry**. Never commit, push, tag or create a release without explicit user confirmation.
 
 ### Pre-release verification gate (three platforms — required before release flow)
 
 - **macOS**: run tests locally on this Mac (the dev machine) — `orca plugin validate .`, `orca plugin test .`, `node scripts/coverage.mjs` (100% line/branch/function gate), and strict `tsc` via the temporary tsconfig procedure. Local `dev reload` is not a publish.
-- **Windows and Linux**: run via GitHub Actions CI (`.github/workflows/tests.yml`), triggered with `workflow_dispatch` on the release commit/branch before creating the tag/release. Both matrix jobs must pass (validate + plugin test + 100% coverage gate).
-- **Only after all three platforms pass** (macOS local + Windows CI + Linux CI) may the release flow continue: tag `v<version>`, create/publish the GitHub Release, add the `orca-plugin` topic, and generate the catalog release entry. If any platform fails, fix and re-run all affected platforms before releasing.
+- **Windows and Linux**: run via GitHub Actions CI (`.github/workflows/test.yml`), which runs on push and `workflow_dispatch` for the release commit. Both matrix jobs must pass (validate + plugin test + 100% coverage gate).
+- **Only after all three platforms pass** (macOS local + Windows CI + Linux CI) may the release flow continue. After the user confirms the CHANGELOG, run `.github/workflows/publish.yml` with `workflow_dispatch` and input `version=X.Y.Z` (e.g. `gh workflow run publish.yml -f version=X.Y.Z`): it verifies the run is from `main`, `orca-plugin.json` `version` = input = the `CHANGELOG.md` section `## X.Y.Z — <date>` (extracted as GitHub Release notes), the `vX.Y.Z` tag does not exist, a successful `test.yml` run exists for the exact `HEAD` SHA, and the `orca-plugin` topic is set; then it creates and pushes the annotated tag `vX.Y.Z` and creates the GitHub Release. The Orca community catalog lists the plugin automatically from the `orca-plugin` topic + tag — never open a PR there. If any platform fails, fix and re-run all affected platforms before releasing.
 - Record the three-platform pass evidence in the release notes/PR or reply before publishing.
 
 ### TypeScript check without polluting the repo
@@ -257,6 +256,10 @@ For a full strict type check (including tests), install tools in a **temporary d
 - **Testing `missing-cli` requires isolating `HOME` too.** Because `findQodercli()` has a fallback to `~/.qoder-cn/bin/qoderclicn/`, merely pointing `QODERCLI_PATH` and `PATH` at nonexistent paths still finds and runs the real CLI on this machine! Point `HOME` and `USERPROFILE` to an empty temp dir and `PATH` to an empty string/dir, and restore all three afterwards.
 - Worker tests no longer use `worker.request` (no panel handlers). Drive `worker.command('qoderCnUsage.*')` and inspect `host.callsOf('statusBar.update')`. Because `detectLocale()` caches for 2s and has no storage override, `worker.test.ts` points `ORCA_PROFILE_DB` at a temp `node:sqlite` DB with `uiLanguage: 'zh-CN'` once per process and asserts deterministic Chinese strings (also isolating tests from leftover `storage.locale`).
 
+## Pre-push gate (local macOS)
+
+`.githooks/pre-push` is installed on this machine (`git config core.hooksPath .githooks` plus a `.git/hooks/pre-push` symlink so TRAE sessions chain it). Every `git push` runs `orca plugin validate .`, `orca plugin test .` and `node scripts/coverage.mjs` (tests + 100% lines/branches/functions); a failure blocks the push. The working tree must be clean. Never use `git push --no-verify`. Fresh clone: `git config core.hooksPath .githooks`. Override the Orca binary with `ORCA_BIN` if it is not at `/Applications/Orca.app`.
+
 ## Local sync (Orca dev plugin)
 
 After any change that affects the running plugin (worker, manifest), reload end-to-end:
@@ -273,8 +276,15 @@ $O plugin logs local.qoder-cn-usage
 
 ## Publish
 
-- Public GitHub repository: `https://github.com/wangsiyuan0215/orca-qoder-cn-usage` (created 2026-12-24, public; `main`). `repository` is set in `orca-plugin.json`.
-- `README.md`, `CHANGELOG.md`, `media/cover.png`, `media/screenshot-*.png`, `docs/images/*` are created; catalog listing is **not created yet**. Never commit screenshots showing real tokens, credentials, enterprise names or real account data (`Acme Enterprise` / fake figures only).
+- Public GitHub repository: `https://github.com/wangsiyuan0215/orca-qoder-cn-usage` (created 2026-12-24, public; `main`), topic `orca-plugin`. `repository` is set in `orca-plugin.json`.
+- `README.md`, `CHANGELOG.md`, `media/cover.png`, `media/screenshot-*.png`, `docs/images/*` are created. Never commit screenshots showing real tokens, credentials, enterprise names or real account data (`Acme Enterprise` / fake figures only).
+- **Release flow (required before every publish — pushing to GitHub alone is not a release; when the user says 发版, run this flow end-to-end):**
+  1. **Release commit:** bump `orca-plugin.json` `version` and add the user-facing CHANGELOG section `## X.Y.Z — <date>` in the same commit on `main`, then push (`git push origin main`). The push triggers `.github/workflows/test.yml` on Ubuntu + Windows; wait for that exact commit's run to finish with `success`.
+  2. **Local macOS gate:** run the local tests + merged 100% coverage gate on the same commit and clean working tree (see the platform gates below). Do not tag or publish while any platform is pending or failed.
+  3. **Confirm with the user:** show the proposed CHANGELOG section and wait for explicit approval; local `dev reload` / `dev load` is not a publish.
+  4. **Automated publish:** after approval, run `.github/workflows/publish.yml` with `workflow_dispatch` and input `version=X.Y.Z` (e.g. `gh workflow run publish.yml -f version=X.Y.Z`). It verifies the run is from `main`, `orca-plugin.json` `version` = input = the `CHANGELOG.md` section `## X.Y.Z — <date>` (extracted as GitHub Release notes; missing section/user-facing groups fail), the `vX.Y.Z` tag does not exist, a successful `test.yml` run exists for the exact `HEAD` SHA, and the `orca-plugin` topic is set; then it creates and pushes the annotated tag `vX.Y.Z` and creates the GitHub Release.
+  5. **Orca publish:** the Orca community catalog (`stablyai/orca-community-plugins`) is generated from the `orca-plugin` topic + pushed tag and picks up the new tag by itself — never open a PR there. (`docs/reference/plugin-authoring.md#5-publish-to-a-catalog` with `orca plugin release-entry .` is only for pinned own/custom catalogs.)
+  6. **Done only when:** CI tests passed, `publish.yml` succeeded (tag + GitHub Release), and the community catalog lists the new tag. Do not stop at `git push origin main`.
 - Release constraints (apply before every publish):
   1. **CHANGELOG / GitHub Release notes = plugin user-facing only.** Newest first: `## <version> — <date>`, grouped `### Features` / `### Bug Fixes` / `### Improvements` (omit empty groups).
   2. **Do not** put CI, AGENTS, publish plumbing, or internal refactors with no UX change in `CHANGELOG.md`.
@@ -294,7 +304,7 @@ Every feature must account for platform differences at both the **host** level a
   - Temp payload mode `0600` is POSIX-only; do not fail on Windows `chmod`.
   - Parse stdout lines tolerating `\r\n`.
   - Process termination: `SIGTERM` first, `SIGKILL` after timeout (Node maps these on Windows). Note: with `shell: true` on Windows, killing the spawned handle targets `cmd.exe`; orphaned grandchildren on force-kill have **not** been tested on Windows.
-  - Browser opening: darwin `open`, Windows `cmd /c start "" <url>`, Linux `xdg-open`. Headless Linux / SSH / CI sessions often have no browser — with no panel there is no manual link button, so browser login on headless machines is a known limitation.
+  - Browser opening: darwin `open`, Windows `rundll32 url.dll,FileProtocolHandler <url>` (not `cmd /c start`, which splits OAuth URLs at `&`), Linux `xdg-open`. Headless Linux / SSH / CI sessions often have no browser — with no panel there is no manual link button, so browser login on headless machines is a known limitation.
 - Local debug commands (`/Applications/Orca.app/...`) are for this Mac only; never bake them into plugin code.
 - If a platform cannot be supported or verified, say so explicitly in a `shortcut:` comment or under "Known ceilings" — never silently assume it works.
 
@@ -335,7 +345,6 @@ Every feature must account for platform differences at both the **host** level a
 
 - Depends on `qoderclicn` `--sdk` protocol (`daemon_protocol_version: 2`) and CLI local login storage, neither of which is a stable public plugin API. CLI upgrades can break them; protocol mismatch surfaces as a non-crashing error state.
 - **No billing-cycle model breakdown and no web usage history** — neither is returned by `get_usage_info` (`session.model_usage` is only the current CLI process's session). Getting them would need cookie-authenticated web APIs, which are out of scope.
-- `expiresAt` semantics are not confirmed against the website field-by-field; it may represent subscription/plan expiry or resource validity rather than a monthly reset day.
 - Authorizing changes the default `qoderclicn` login on this machine. Switching accounts when already logged in requires the user to run `qoderclicn logout` themselves first.
 - Desktop notifications cannot start login; browser login is started only from the `Qoder CN Usage: Authorize enterprise login` command or by clicking the status bar while in the `needs-auth` state.
 - Custom Qoder logo icon in the status bar is **not possible** in Orca 1.4.316 (built-in icon enum only); user chose `zap` (lightning) on 2026-12-24.

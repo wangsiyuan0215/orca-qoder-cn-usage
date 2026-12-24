@@ -22,7 +22,12 @@ function systemLocale(): string {
       // Fall through to language environment variables.
     }
   }
-  return usable(process.env.LC_ALL) || usable(process.env.LC_MESSAGES) || usable(process.env.LANG) || 'en'
+  return (
+    usable(process.env.LC_ALL) ||
+    usable(process.env.LC_MESSAGES) ||
+    usable(process.env.LANG) ||
+    Intl.DateTimeFormat().resolvedOptions().locale
+  )
 }
 
 function profileDbPath(): string | null {
@@ -59,9 +64,7 @@ function orcaUiLanguage(): string | null {
   }
 }
 
-export function detectLocale(stored?: string | null): string {
-  const fromPanel = usable(stored)
-  if (fromPanel) return fromPanel
+export function detectLocale(): string {
   if (cached && Date.now() - cached.at < 2000) return cached.locale
   const ui = orcaUiLanguage()
   const locale = ui && ui !== 'system' ? ui : systemLocale()

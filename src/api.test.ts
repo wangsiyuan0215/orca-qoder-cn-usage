@@ -16,7 +16,6 @@ test('reads enterprise credits and organization name through the CLI sdk protoco
     assert.equal(data.quotaLimit, 3000)
     assert.equal(data.remaining, 2966)
     assert.equal(data.enterpriseName, 'Example Org')
-    assert.equal(data.buckets[0]?.name, 'Dedicated Pack')
   } finally {
     cli.cleanup()
   }
@@ -412,10 +411,20 @@ test('rejects when stdin missing or unwritable and handles stdin.end throw plus 
   assert.equal(nullStdin.error.message, 'Qoder CN CLI exited before returning usage.')
 
   const unwritable = await runFetch(() => {}, (c) => {
-    c.stdin = { write: () => false, end: () => {}, writable: false }
+    c.stdin!.writable = false
   })
   assert.ok(unwritable.error instanceof UsageError)
   assert.equal(unwritable.error.message, 'Qoder CN CLI exited before returning usage.')
+
+  // EPIPE on stdin (CLI died after initialize) must reject instead of crashing the worker.
+  const epipe = await runFetch((msg, child) => {
+    const req = msg.request as Record<string, unknown>
+    if (req.type === 'daemon.initialize') defaultHandler(msg, child)
+    else queueMicrotask(() => child.stdin!.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })))
+  })
+  assert.ok(epipe.error instanceof UsageError)
+  assert.equal(epipe.error.retryable, true)
+  assert.equal(epipe.error.message, 'Qoder CN CLI exited before returning usage.')
 
   const writeThrows = await runFetch(() => {}, (c) => {
     c.stdin!.write = () => {

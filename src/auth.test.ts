@@ -10,7 +10,6 @@ import {
   findQodercli,
   loginBrowserOpenFailed,
   loginRunning,
-  loginUrl,
   readAuth,
   redact,
   spawnCli,
@@ -424,7 +423,7 @@ function setupLoginSpawn(): { env: LoginEnv; restore: () => void } {
   const prev = process.env.QODERCLI_PATH
   process.env.QODERCLI_PATH = bin
   const restoreSpawn = useSpawn((spawnBin, args, options) => {
-    if (spawnBin === 'open' || spawnBin === 'xdg-open' || (spawnBin === 'cmd' && args[0] === '/c')) {
+    if (spawnBin === 'open' || spawnBin === 'xdg-open' || spawnBin === 'rundll32') {
       env.browserCalls.push({ bin: spawnBin, args })
       return { unref() { env.unrefs += 1 } } as unknown as ChildProcess
     }
@@ -475,14 +474,14 @@ test('startEnterpriseLogin throws when CLI is missing and deduplicates concurren
 })
 
 test('extractLoginUrl filters junk URLs, strips punctuation, picks oauth or last URL and never persists logs', async () => {
-  // Case A: non-http junk only -> loginUrl null
+  // Case A: non-http junk only -> no URL, so browser failure opens nothing
   {
     const { env, restore } = setupLoginSpawn()
     try {
       const logs: string[] = []
       await startEnterpriseLogin((m) => logs.push(m))
-      env.children[0]!.stdout?.emit('data', Buffer.from('open http://example.com and https://alicdn.com/a.js https://github.com/a https://npmjs.org/b\n'))
-      assert.equal(loginUrl(), null)
+      env.children[0]!.stdout?.emit('data', Buffer.from('Could not open a browser. open http://example.com and https://alicdn.com/a.js https://github.com/a https://npmjs.org/b\n'))
+      assert.equal(env.browserCalls.length, 0)
       env.children[0]!.emit('close', null)
       assert.ok(logs.includes('enterprise login exited code=null'))
     } finally {
@@ -495,8 +494,8 @@ test('extractLoginUrl filters junk URLs, strips punctuation, picks oauth or last
     const { env, restore } = setupLoginSpawn()
     try {
       await startEnterpriseLogin(() => {})
-      env.children[0]!.stdout?.emit('data', Buffer.from('https://qoder.com.cn/account/page\n'))
-      assert.equal(loginUrl(), 'https://qoder.com.cn/account/page')
+      env.children[0]!.stdout?.emit('data', Buffer.from('Could not open a browser https://qoder.com.cn/account/page\n'))
+      assert.deepEqual(env.browserCalls[0]?.args.at(-1), 'https://qoder.com.cn/account/page')
     } finally {
       restore()
     }
@@ -508,7 +507,6 @@ test('extractLoginUrl filters junk URLs, strips punctuation, picks oauth or last
     try {
       await startEnterpriseLogin(() => {})
       env.children[0]!.stderr?.emit('data', Buffer.from('x'.repeat(40_000) + 'sign in at https://qoder.com.cn/sign-in?state=1\n'))
-      assert.equal(loginUrl(), 'https://qoder.com.cn/sign-in?state=1')
       assert.equal(env.browserCalls.length, 0)
     } finally {
       restore()
@@ -526,12 +524,11 @@ test('fallback openBrowser runs once per platform when CLI cannot open browser a
       child.stdout?.emit('data', Buffer.from('Starting browser login...\n'))
       assert.equal(env.browserCalls.length, 0)
 
-      child.stdout?.emit('data', Buffer.from('Could not open a browser. Open https://qoder.com.cn/oauth/authorize?state=abc123).\n'))
+      child.stdout?.emit('data', Buffer.from('Could not open a browser. Open https://qoder.com.cn/oauth/authorize?state=abc123&scope=a).\n'))
       assert.equal(env.browserCalls.length, 1)
-      assert.equal(loginUrl(), 'https://qoder.com.cn/oauth/authorize?state=abc123')
       if (platform === 'win32') {
-        assert.equal(env.browserCalls[0]?.bin, 'cmd')
-        assert.deepEqual(env.browserCalls[0]?.args, ['/c', 'start', '', 'https://qoder.com.cn/oauth/authorize?state=abc123'])
+        assert.equal(env.browserCalls[0]?.bin, 'rundll32')
+        assert.deepEqual(env.browserCalls[0]?.args, ['url.dll,FileProtocolHandler', 'https://qoder.com.cn/oauth/authorize?state=abc123&scope=a'])
       } else if (platform === 'darwin') {
         assert.equal(env.browserCalls[0]?.bin, 'open')
       } else {
@@ -573,7 +570,6 @@ test('openBrowser swallows spawn/unref errors and login child error events updat
       await startEnterpriseLogin((m) => logs.push(m))
       const child = kids[kids.length - 1]!
       child.stderr?.emit('data', Buffer.from('Could not open a browser https://qoder.com.cn/login\n'))
-      assert.ok(loginUrl()?.includes('qoder.com.cn'))
       // child error with code clears loginChild (error.code truthy branch)
       child.emit('error', Object.assign(new Error('boom'), { code: 'EACCES' }))
       assert.ok(logs.some((l) => l.includes('enterprise login spawn error: EACCES')))
