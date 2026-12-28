@@ -7,10 +7,10 @@ const STATUS_TIMEOUT_MS = 15_000
 const LOGIN_TIMEOUT_MS = 5 * 60 * 1000 + 30_000
 
 export type AuthState =
-  | { kind: 'ready'; username: string | null; orgId: string | null }
+  | { kind: 'ready' }
   | { kind: 'missing-cli' }
   | { kind: 'logged-out' }
-  | { kind: 'not-enterprise'; username: string | null }
+  | { kind: 'not-enterprise' }
   | { kind: 'unavailable'; reason: string }
 
 let loginChild: ChildProcess | null = null
@@ -153,10 +153,9 @@ export async function readAuth(): Promise<AuthState> {
 
   if (json.logged_in !== true) return { kind: 'logged-out' }
 
-  const username = typeof json.username === 'string' && json.username ? json.username : null
-  const orgId = typeof json.org_id === 'string' && json.org_id ? json.org_id : null
-  if (json.user_type === 'enterprise' || orgId) return { kind: 'ready', username, orgId }
-  return { kind: 'not-enterprise', username }
+  const orgId = typeof json.org_id === 'string' ? json.org_id : ''
+  if (json.user_type === 'enterprise' || orgId) return { kind: 'ready' }
+  return { kind: 'not-enterprise' }
 }
 
 export function redact(text: string): string {

@@ -10,6 +10,8 @@ const PROTOCOL_VERSION = 2
 const INIT_TIMEOUT_MS = 20_000
 const USAGE_TIMEOUT_MS = 25_000
 const ACCOUNT_TIMEOUT_MS = 10_000
+const CLI_EXITED = 'Qoder CN CLI exited before returning usage.'
+const CLI_EXITED_CHECK_LOGIN = 'Qoder CN CLI exited before returning usage (check CLI login).'
 
 export class UsageError extends Error {
   retryable: boolean
@@ -126,7 +128,7 @@ export async function fetchUsage(): Promise<FetchedUsage> {
         return
       }
       if (!child.stdin || !child.stdin.writable) {
-        reject(new UsageError('Qoder CN CLI exited before returning usage.', { retryable: true }))
+        reject(new UsageError(CLI_EXITED, { retryable: true }))
         return
       }
       const id = `sdk_daemon_${nextId++}`
@@ -183,16 +185,15 @@ export async function fetchUsage(): Promise<FetchedUsage> {
     stderrTail = (stderrTail + chunk.toString('utf8')).slice(-4096)
   })
   child.stdin?.on('error', () => {
-    failAll(new UsageError('Qoder CN CLI exited before returning usage.', { retryable: true }))
+    failAll(new UsageError(CLI_EXITED, { retryable: true }))
   })
   child.on('error', () => {
     if (!closing) failAll(new UsageError('Could not start Qoder CN CLI.'))
   })
   child.on('exit', () => {
     if (!closing) {
-      const detail = /auth|login|token/i.test(stderrTail) ? ' (check CLI login)' : ''
       failAll(
-        new UsageError(`Qoder CN CLI exited before returning usage${detail}.`, {
+        new UsageError(/auth|login|token/i.test(stderrTail) ? CLI_EXITED_CHECK_LOGIN : CLI_EXITED, {
           retryable: true
         })
       )

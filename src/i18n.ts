@@ -28,6 +28,7 @@ const ZH: Record<string, string> = {
   'Qoder CN CLI login is missing or expired.': 'Qoder CN CLI 登录已失效，请重新授权。',
   'Could not start Qoder CN CLI.': '无法启动 Qoder CN CLI。',
   'Qoder CN CLI exited before returning usage.': 'Qoder CN CLI 在返回用量前退出了。',
+  'Qoder CN CLI exited before returning usage (check CLI login).': 'Qoder CN CLI 在返回用量前退出了（请检查 CLI 登录状态）。',
   'Unsupported Qoder CLI protocol.': '当前 Qoder CLI 协议版本不受支持。',
   'Qoder CN Usage needs enterprise login': 'Qoder CN 用量需要登录企业账号',
   'Open Command Palette and run "Qoder CN Usage: Authorize enterprise login".':

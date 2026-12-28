@@ -43,7 +43,6 @@ function emptyState(status: UsageStatus, reason: string | null = null): UsageSna
     remaining: null,
     isQuotaExceeded: false,
     updatedAt: null,
-    refreshing: false,
     error: null
   }
 }
@@ -180,9 +179,6 @@ async function refresh(orca: OrcaWorkerApi): Promise<UsageSnapshot> {
 }
 
 async function runRefresh(orca: OrcaWorkerApi): Promise<UsageSnapshot> {
-  if (state.status !== 'waiting-auth') state = { ...state, refreshing: true }
-  publish(orca)
-
   const auth = await readAuth()
   const blocked = blockedFromAuth(auth)
   if (blocked) {
@@ -206,7 +202,6 @@ async function runRefresh(orca: OrcaWorkerApi): Promise<UsageSnapshot> {
     const stored: StoredSnapshot = { ...data, updatedAt: Date.now() }
     await orca.storage.set(SNAPSHOT, stored)
     applyStored(stored, 'ready')
-    state.refreshing = false
     state.error = null
     state.reason = null
     consecutiveFailures = 0
@@ -222,9 +217,9 @@ async function runRefresh(orca: OrcaWorkerApi): Promise<UsageSnapshot> {
       state = { ...emptyState('needs-auth', message), error: message }
       await notifyAuth(orca)
     } else if (state.updatedAt) {
-      state = { ...state, status: 'stale', error: message, refreshing: false }
+      state = { ...state, status: 'stale', error: message }
     } else {
-      state = { ...state, status: 'error', error: message, refreshing: false }
+      state = { ...state, status: 'error', error: message }
     }
   }
 
@@ -270,7 +265,7 @@ async function finishAuthorize(orca: OrcaWorkerApi): Promise<void> {
 
 async function authorize(orca: OrcaWorkerApi): Promise<UsageSnapshot> {
   if (!findQodercli()) {
-    state = { ...state, status: 'missing-cli', reason: 'Qoder CN CLI (qoderclicn) is not installed.', refreshing: false }
+    state = { ...state, status: 'missing-cli', reason: 'Qoder CN CLI (qoderclicn) is not installed.' }
     publish(orca)
     return state
   }
@@ -281,7 +276,6 @@ async function authorize(orca: OrcaWorkerApi): Promise<UsageSnapshot> {
     ...state,
     status: 'waiting-auth',
     reason: 'Finish browser login in Qoder CN CLI.',
-    refreshing: false,
     error: null
   }
   publish(orca)
@@ -303,7 +297,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   stopped = false
   const stored = snapshotFromStore(await orca.storage.get(SNAPSHOT))
   if (stored) applyStored(stored, 'ready')
-  state = { ...state, status: stored ? 'ready' : 'loading', refreshing: false }
+  state = { ...state, status: stored ? 'ready' : 'loading' }
 
   orca.commands.register('qoderCnUsage.refresh', async () => {
     const next = await refresh(orca)

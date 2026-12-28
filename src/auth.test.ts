@@ -26,7 +26,6 @@ test('reads enterprise login status from qoderclicn status json', async () => {
     assert.equal(findQodercli(), cli.bin)
     const auth = await readAuth()
     assert.equal(auth.kind, 'ready')
-    if (auth.kind === 'ready') assert.equal(auth.orgId, 'org-9')
   } finally {
     cli.cleanup()
   }
@@ -386,19 +385,17 @@ test('parseJsonObject covers JSON and brace-extraction edge cases', async () => 
   }
 })
 
-test('readAuth classification covers username/orgId presence combinations', async () => {
-  const cases: Array<{ json: Record<string, unknown>; kind: string; username?: string | null; orgId?: string | null }> = [
+test('readAuth classification covers org_id presence combinations', async () => {
+  const cases: Array<{ json: Record<string, unknown>; kind: string }> = [
     { json: { logged_in: false }, kind: 'logged-out' },
-    { json: { logged_in: true, user_type: 'enterprise', username: 42, org_id: 7 }, kind: 'ready', username: null, orgId: null },
-    { json: { logged_in: true, user_type: 'enterprise', username: '', org_id: '' }, kind: 'ready', username: null, orgId: null },
-    { json: { logged_in: true, user_type: 'personal', org_id: 'org-7', username: 'u@x' }, kind: 'ready', username: 'u@x', orgId: 'org-7' },
-    { json: { logged_in: true, user_type: 'personal', org_id: null, username: '' }, kind: 'not-enterprise', username: null }
+    { json: { logged_in: true, user_type: 'enterprise', username: 42, org_id: 7 }, kind: 'ready' },
+    { json: { logged_in: true, user_type: 'enterprise', username: '', org_id: '' }, kind: 'ready' },
+    { json: { logged_in: true, user_type: 'personal', org_id: 'org-7', username: 'u@x' }, kind: 'ready' },
+    { json: { logged_in: true, user_type: 'personal', org_id: null, username: '' }, kind: 'not-enterprise' }
   ]
   for (const c of cases) {
     const r = await readAuthWith(stdoutThenClose(JSON.stringify(c.json)))
     assert.equal(r.kind, c.kind)
-    if ('username' in c) assert.equal((r as { username?: string | null }).username, c.username ?? null)
-    if ('orgId' in c) assert.equal((r as { orgId?: string | null }).orgId, c.orgId ?? null)
   }
 })
 

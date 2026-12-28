@@ -18,6 +18,5 @@ export type UsageSnapshot = {
   remaining: number | null
   isQuotaExceeded: boolean
   updatedAt: number | null
-  refreshing: boolean
   error: string | null
 }
