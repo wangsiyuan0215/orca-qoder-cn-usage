@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.2 — 2026-12-28
+
+### Improvements
+
+- Clarified in the manifest and README that this is an unofficial community plugin, and replaced the Qoder brand mark in the icon and cover with original artwork.
+- Documented the read-only Orca `profile-state.db` access used for locale detection.
+
 ## 1.0.1 — 2026-12-24
 
 ### Bug Fixes

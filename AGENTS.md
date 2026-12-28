@@ -6,7 +6,7 @@ Agent-facing context for this repo. Conventions follow the sibling Trae Usage pl
 
 Orca plugin that shows the **current Qoder CN enterprise account's Credits quota** in the status bar **only** (no sidebar panel by product decision on 2026-12-24). Qoder CN IDE does not need to stay open.
 
-- **Plugin name:** Qoder CN Usage (`orca-plugin.json` `name`)
+- **Plugin name:** Qoder CN Usage (Unofficial) (`orca-plugin.json` `name`)
 - **Plugin id:** `qoder-cn-usage`. The folder is `orca-qoder-cn-usage` because plugin ids cannot start with `orca-`. Loaded locally as `local.qoder-cn-usage`.
 - **Current version:** see `orca-plugin.json` (do not hardcode here)
 - **Runtime:** Orca plugin manifest v2, `pluginApi: 1`, `execution: "trusted-worker"`. Worker is TypeScript (`src/worker.ts`, Orca transpiles, no build step). There is **no panel** (`contributes.panels` is absent, `src/panel.tsx` removed); do not add a panel back unless the user asks.
@@ -64,7 +64,7 @@ Command Palette: Refresh / Authorize enterprise login ─────► refresh
 | `src/locale.ts` | Worker locale: Orca `uiLanguage` from profile SQLite, else OS locale (`detectLocale()`, no arguments) |
 | `src/test-cli.ts` | Test helper: builds a fake executable `qoderclicn` simulating `status`, `--sdk`, `login` via `QODERCLI_PATH`; records argv calls (`calls()`) and supports configurable `quotaUsed`/`quotaCap` |
 | `src/*.test.ts` | `orca/testing` tests; `worker.test.ts` drives registered commands via `worker.command(...)` and asserts `statusBar.update` calls |
-| `media/icon.png` | Plugin icon 256×256 (from Qoder CN official SVG favicon) |
+| `media/icon.png` | Plugin icon 256×256 (original artwork) |
 | `.orca/` | Generated typings, local screenshots — git-ignored |
 
 ## Data source (`qoderclicn --sdk` protocol, read-only)

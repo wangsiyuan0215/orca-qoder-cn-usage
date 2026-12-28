@@ -4,6 +4,8 @@
 
 **Qoder CN Enterprise credits quota in the Orca status bar.**
 
+> **Unofficial community plugin.** Qoder CN Usage is an independent community plugin for Orca. It is not made, endorsed, or supported by Qoder or Alibaba. Qoder and Qoder CN are trademarks of their respective owners.
+
 Enterprise users often work in Orca and quit Qoder CN. Qoder CN Usage reads the local Qoder CN CLI enterprise login and keeps the current Credits quota visible in Orca's status bar, without Qoder CN running.
 
 ![Qoder CN Usage status bar item](docs/images/status-bar.png)
@@ -49,6 +51,8 @@ The plugin is status-bar only; it does not add a sidebar panel.
 | `notifications:show` | Remind when enterprise login is required. The notification cannot start login by itself. |
 
 The trusted worker runs the local `qoderclicn` CLI and reads its login state. It sends usage data nowhere except what `qoderclicn` itself sends to Qoder CN's endpoints. No telemetry.
+
+Locale detection also reads Orca's local `profile-state.db` read-only (`src/locale.ts`) to pick up the `uiLanguage` setting. Nothing from that file is stored or sent; this will move to a Host API once one is available.
 
 ## Limits
 
