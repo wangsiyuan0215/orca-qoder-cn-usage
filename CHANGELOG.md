@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.3 — 2026-12-29
+
+### Bug Fixes
+
+- After the network comes back following a long outage, the status bar now refreshes automatically within about a minute instead of staying on the stale warning until clicked.
+
 ## 1.0.2 — 2026-12-28
 
 ### Improvements
