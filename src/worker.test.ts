@@ -650,6 +650,52 @@ test('poll timer callback runs scheduled refreshes and backoff grows, schedule/s
   }
 })
 
+test('retries a stale status within two minutes so a restored network clears the warning', async () => {
+  const realSetTimeout = globalThis.setTimeout
+  const pending: Array<{ delay: number; run: () => void }> = []
+  globalThis.setTimeout = ((handler: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+    if ((ms ?? 0) >= 30_000) {
+      pending.push({ delay: ms ?? 0, run: () => handler(...args) })
+      return 123 as unknown as ReturnType<typeof setTimeout>
+    }
+    return realSetTimeout(handler as () => void, ms, ...args)
+  }) as typeof setTimeout
+  const sim = defaultSim()
+  const spawnCtl = useSimSpawn(sim)
+  const statuses: { tone?: string }[] = []
+  const stubOrca = {
+    storage: { get: async () => null, set: async () => {} },
+    commands: { register: () => {} },
+    host: {
+      call: async (method: string, params: unknown) => {
+        if (method === 'statusBar.update') statuses.push(params as { tone?: string })
+        return { ok: true }
+      }
+    },
+    log: () => {}
+  } as unknown as OrcaWorkerApi
+  try {
+    await main.default(stubOrca)
+    assert.equal(statuses.at(-1)?.tone, 'neutral')
+    assert.equal(pending.length, 1)
+    assert.ok(pending[0]!.delay >= 180_000 && pending[0]!.delay <= 240_000)
+
+    sim.usageFailSubtypeError = true
+    sim.usageError = 'network down'
+    pending.shift()!.run()
+    for (let i = 0; i < 40 && statuses.at(-1)?.tone !== 'warning'; i += 1) {
+      await new Promise((resolve) => realSetTimeout(resolve, 20))
+    }
+    assert.equal(statuses.at(-1)?.tone, 'warning')
+    assert.equal(pending.length, 1)
+    assert.ok(pending[0]!.delay >= 60_000 && pending[0]!.delay <= 120_000)
+  } finally {
+    await main.deactivate()
+    spawnCtl.restore()
+    globalThis.setTimeout = realSetTimeout
+  }
+})
+
 test('authorize handles concurrent/waiting guard, spawn failure (Error and non-Error) and missing-cli command', async () => {
   mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   try {

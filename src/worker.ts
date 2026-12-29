@@ -18,6 +18,8 @@ const SNAPSHOT = 'snapshot'
 const REFRESH_MS = 3 * 60 * 1000
 const JITTER_MS = 60 * 1000
 const MAX_BACKOFF_MS = 30 * 60 * 1000
+// Retry quickly while stale/error is shown so a restored network clears the warning without a click.
+const RECOVERY_RETRY_MS = 60 * 1000
 const AUTHORIZE_HINT = 'Open Command Palette and run "Qoder CN Usage: Authorize enterprise login".'
 
 type StoredSnapshot = NormalizedUsage & { updatedAt: number }
@@ -228,7 +230,8 @@ async function runRefresh(orca: OrcaWorkerApi): Promise<UsageSnapshot> {
 }
 
 function nextDelay(): number {
-  const base = Math.min(REFRESH_MS * 2 ** consecutiveFailures, MAX_BACKOFF_MS)
+  const recovering = state.status === 'stale' || state.status === 'error'
+  const base = Math.min(REFRESH_MS * 2 ** consecutiveFailures, recovering ? RECOVERY_RETRY_MS : MAX_BACKOFF_MS)
   return base + Math.floor(Math.random() * JITTER_MS)
 }
 
